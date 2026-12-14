@@ -246,6 +246,13 @@ pub extern "system" fn RunWinMain(
     let pending_restore_wake = Rc::clone(&pending_restore);
     let pending_restore_ev = Rc::clone(&pending_restore);
 
+    enum PostWinAction {
+        DragMove,
+        DragResize(isize),
+        Minimize,
+        MaximizeRestore,
+    }
+
     let hwnd = create_main_window(
         "Brexzen Search",
         saved_rect,
@@ -283,8 +290,22 @@ pub extern "system" fn RunWinMain(
                     }
                 }
             }
+            WindowEvent::Moved => {
+                if let Some(ref b) = *bridge_ev.borrow() {
+                    if let Ok(bm) = b.try_borrow() {
+                        bm.cef_host.notify_moved();
+                    }
+                }
+            }
+            WindowEvent::RestoreSettle { phase } => {
+                if let Some(ref b) = *bridge_ev.borrow() {
+                    if let Ok(mut bm) = b.try_borrow_mut() {
+                        bm.on_restore_settle(phase);
+                    }
+                }
+            }
             WindowEvent::CefPumpTick | WindowEvent::Wake => {
-                let mut post_drag: Option<(windows::Win32::Foundation::HWND, Option<isize>)> = None;
+                let mut post_action: Option<(windows::Win32::Foundation::HWND, PostWinAction)> = None;
                 if let Some(ref b) = *bridge_ev.borrow() {
                     if let Ok(mut bm) = b.try_borrow_mut() {
                         if let Ok(mut erx) = rx_ev_ev.try_borrow_mut() {
@@ -303,10 +324,16 @@ pub extern "system" fn RunWinMain(
                                         deferred_layout = Some(cmd);
                                     }
                                     HostCommand::WindowAction(WindowCmd::DragMove) => {
-                                        post_drag = Some((main_hwnd, None));
+                                        post_action = Some((main_hwnd, PostWinAction::DragMove));
                                     }
                                     HostCommand::WindowAction(WindowCmd::DragResize(ht)) => {
-                                        post_drag = Some((main_hwnd, Some(ht)));
+                                        post_action = Some((main_hwnd, PostWinAction::DragResize(ht)));
+                                    }
+                                    HostCommand::WindowAction(WindowCmd::Minimize) => {
+                                        post_action = Some((main_hwnd, PostWinAction::Minimize));
+                                    }
+                                    HostCommand::WindowAction(WindowCmd::MaximizeRestore) => {
+                                        post_action = Some((main_hwnd, PostWinAction::MaximizeRestore));
                                     }
                                     other => bm.process_command(other),
                                 }
@@ -325,15 +352,46 @@ pub extern "system" fn RunWinMain(
                         }
                         drop(bm);
                     }
-                    if let Some((main_hwnd, hit_opt)) = post_drag {
-                        match hit_opt {
-                            Some(ht) => drag_resize_window(main_hwnd, ht),
-                            None => drag_move_window(main_hwnd),
-                        }
-                        let (w, h_sz) = get_client_size(main_hwnd);
-                        let max = is_window_zoomed(main_hwnd);
-                        if let Ok(mut bm) = b.try_borrow_mut() {
-                            bm.resize_chrome(w, h_sz, max);
+                    if let Some((main_hwnd, act)) = post_action {
+                        match act {
+                            PostWinAction::DragMove => {
+                                drag_move_window(main_hwnd);
+                                let (w, h_sz) = get_client_size(main_hwnd);
+                                let max = is_window_zoomed(main_hwnd);
+                                if let Ok(mut bm) = b.try_borrow_mut() {
+                                    bm.resize_chrome(w, h_sz, max);
+                                }
+                            }
+                            PostWinAction::DragResize(ht) => {
+                                drag_resize_window(main_hwnd, ht);
+                                let (w, h_sz) = get_client_size(main_hwnd);
+                                let max = is_window_zoomed(main_hwnd);
+                                if let Ok(mut bm) = b.try_borrow_mut() {
+                                    bm.resize_chrome(w, h_sz, max);
+                                }
+                            }
+                            PostWinAction::Minimize => unsafe {
+                                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                    main_hwnd,
+                                    windows::Win32::UI::WindowsAndMessaging::SW_MINIMIZE,
+                                );
+                            },
+                            PostWinAction::MaximizeRestore => unsafe {
+                                let is_max = is_window_zoomed(main_hwnd);
+                                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                    main_hwnd,
+                                    if is_max {
+                                        windows::Win32::UI::WindowsAndMessaging::SW_RESTORE
+                                    } else {
+                                        windows::Win32::UI::WindowsAndMessaging::SW_MAXIMIZE
+                                    },
+                                );
+                                let (w, h_sz) = get_client_size(main_hwnd);
+                                let max_now = is_window_zoomed(main_hwnd);
+                                if let Ok(mut bm) = b.try_borrow_mut() {
+                                    bm.resize_chrome(w, h_sz, max_now);
+                                }
+                            },
                         }
                     }
                 }
@@ -533,6 +591,8 @@ pub extern "system" fn RunWinMain(
         }
         drop(b_rc);
     }
+    drop(_single_pipe);
+    drop(_agent_pipe);
     drop(bridge);
     drop(shot_watcher);
     drop(hotkey_svc);
@@ -543,6 +603,7 @@ pub extern "system" fn RunWinMain(
     }
     shutdown_cef();
     app.persist_all();
+    rt.shutdown_timeout(std::time::Duration::from_millis(500));
     unsafe {
         CoUninitialize();
     }

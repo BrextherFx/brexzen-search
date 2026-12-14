@@ -135,7 +135,7 @@ fun SetupGuideOverlay(
                     ) {
                         Column {
                             Text("Brexzen Search Android", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
-                            Text("Setup Guide · v1.0.43", fontSize = 11.5.sp, color = Color(0xFFA1A1AA))
+                            Text("Setup Guide · v1.0.44", fontSize = 11.5.sp, color = Color(0xFFA1A1AA))
                         }
                         TextButton(onClick = onSkip) {
                             Text("Skip Setup", color = Color(0xFF93C5FD))

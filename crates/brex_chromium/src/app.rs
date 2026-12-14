@@ -181,6 +181,12 @@ wrap_app! {
                 Some(&CefString::from("document-user-activation-required")),
             );
             cmd.append_switch(Some(&CefString::from("disable-direct-composition-video-overlays")));
+            cmd.append_switch_with_value(
+                Some(&CefString::from("disable-features")),
+                Some(&CefString::from("CalculateNativeWinOcclusion,DirectCompositionUseNV12DecodeSwapChain")),
+            );
+            cmd.append_switch(Some(&CefString::from("disable-backgrounding-occluded-windows")));
+            cmd.append_switch(Some(&CefString::from("disable-renderer-backgrounding")));
             if !self.cfg.hardware_acceleration {
                 cmd.append_switch(Some(&CefString::from("disable-gpu")));
             }

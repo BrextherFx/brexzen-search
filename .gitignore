@@ -34,3 +34,6 @@ desktop.ini
 /android/**/*.apk
 /android/**/*.aab
 
+# Local master brand kit (SVGs, logos, wordmarks — kept local, never pushed)
+/brand-assets/
+

@@ -26,7 +26,7 @@ use crate::bridge::{AppState, HostCommand, WindowCmd};
 use crate::ui::{resolve_frontend_asset, SEARCH_ICON_PNG};
 use crate::win32::{
     apply_dwm_appearance, drag_move_window, drag_resize_window, force_redraw_tree, get_client_size,
-    get_window_rect_tuple, toggle_fullscreen,
+    get_window_rect_tuple, schedule_restore_settle, toggle_fullscreen,
 };
 
 /// Serves embedded browser shell assets (`brex://app/...`) and cached favicons from SQLite.
@@ -207,16 +207,25 @@ impl CefBrowserBridge {
     }
 
     pub fn on_restored(&mut self, width: i32, height: i32, maximized: bool) {
-        let (look, glass, style) = {
+        {
             let mut g = self.app.inner.write().unwrap();
             g.is_maximized = maximized;
-            (g.settings.look, g.settings.glass_enabled, g.settings.glass_style)
-        };
-        apply_dwm_appearance(self.hwnd_main, look, glass, style);
+        }
         self.cef_host.restore_from_minimize(width, height);
+        schedule_restore_settle(self.hwnd_main);
         force_redraw_tree(self.hwnd_main);
         self.app.emit_layout_sync();
         self.app.emit(HostCommand::SyncChromeUi);
+        pump_cef_work();
+    }
+
+    pub fn on_restore_settle(&mut self, phase: u8) {
+        self.cef_host.settle_restore_frame(phase);
+        force_redraw_tree(self.hwnd_main);
+        if phase >= 2 {
+            self.app.emit_layout_sync();
+            self.app.emit(HostCommand::SyncChromeUi);
+        }
         pump_cef_work();
     }
 
@@ -431,8 +440,10 @@ impl CefBrowserBridge {
             }
             HostCommand::ToggleGlobalLauncher => {
                 unsafe {
-                    if IsIconic(self.hwnd_main).as_bool() {
+                    let was_iconic = IsIconic(self.hwnd_main).as_bool();
+                    if was_iconic {
                         let _ = ShowWindow(self.hwnd_main, SW_RESTORE);
+                        schedule_restore_settle(self.hwnd_main);
                     } else {
                         let _ = ShowWindow(self.hwnd_main, SW_SHOW);
                     }
@@ -483,8 +494,10 @@ impl CefBrowserBridge {
                     let _ = DestroyWindow(self.hwnd_main);
                 },
                 WindowCmd::ActivateMain => unsafe {
-                    if IsIconic(self.hwnd_main).as_bool() {
+                    let was_iconic = IsIconic(self.hwnd_main).as_bool();
+                    if was_iconic {
                         let _ = ShowWindow(self.hwnd_main, SW_RESTORE);
+                        schedule_restore_settle(self.hwnd_main);
                     } else {
                         let _ = ShowWindow(self.hwnd_main, SW_SHOW);
                     }

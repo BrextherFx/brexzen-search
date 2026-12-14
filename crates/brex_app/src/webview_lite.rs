@@ -71,7 +71,8 @@ use crate::bridge::{AppState, HostCommand, PaneBoundsSpec, RectSpec, WindowCmd};
 use crate::ui::{resolve_frontend_asset, SEARCH_ICON_PNG};
 use crate::win32::{
     apply_dwm_appearance, create_popup_window, drag_move_window, drag_resize_window,
-    force_redraw_tree, get_client_size, get_window_rect_tuple, toggle_fullscreen, WindowEvent,
+    force_redraw_tree, get_client_size, get_window_rect_tuple, schedule_restore_settle,
+    toggle_fullscreen, WindowEvent,
 };
 
 struct TabWebView {
@@ -178,7 +179,10 @@ impl WebViewHost {
                 .into_owned();
             let g = h.app.inner.read().unwrap();
             let mut args = vec![
-                "--disable-features=msWebOOUI,msPdfOOUI".to_string(),
+                "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion,DirectCompositionUseNV12DecodeSwapChain".to_string(),
+                "--disable-backgrounding-occluded-windows".to_string(),
+                "--disable-renderer-backgrounding".to_string(),
+                "--disable-direct-composition-video-overlays".to_string(),
                 "--enable-features=QuickIntensiveWakeUpThrottlingAfterLoading".to_string(),
                 "--autoplay-policy=document-user-activation-required".to_string(),
                 "--renderer-process-limit=10".to_string(),
@@ -475,6 +479,9 @@ impl WebViewHost {
     }
 
     pub fn resize_chrome(&mut self, width: i32, height: i32, maximized: bool) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } || width < 180 || height < 80 {
+            return;
+        }
         if let Some(ref ctrl) = self.chrome_ctrl {
             unsafe {
                 let _ = ctrl.SetBounds(RECT {
@@ -498,6 +505,22 @@ impl WebViewHost {
         }
     }
 
+    pub fn on_moved(&mut self) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } {
+            return;
+        }
+        if let Some(ref ctrl) = self.chrome_ctrl {
+            unsafe {
+                let _ = ctrl.NotifyParentWindowPositionChanged();
+            }
+        }
+        for tw in self.tabs.values() {
+            unsafe {
+                let _ = tw.ctrl.NotifyParentWindowPositionChanged();
+            }
+        }
+    }
+
     pub fn on_minimized(&mut self) {
         if let Some(ref ctrl) = self.chrome_ctrl {
             unsafe {
@@ -509,34 +532,19 @@ impl WebViewHost {
                 let _ = tw.ctrl.SetIsVisible(false);
             }
         }
-        if let Some(ref ctrl) = self.peek_aux.ctrl {
-            unsafe {
-                let _ = ctrl.SetIsVisible(false);
-            }
-        }
-        if let Some(ref ctrl) = self.side_panel_aux.ctrl {
-            unsafe {
-                let _ = ctrl.SetIsVisible(false);
-            }
-        }
     }
 
     pub fn on_restored(&mut self, width: i32, height: i32, maximized: bool) {
-        let (look, glass, style) = {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } || width < 180 || height < 80 {
+            return;
+        }
+        {
             let mut g = self.app.inner.write().unwrap();
             g.is_maximized = maximized;
-            (g.settings.look, g.settings.glass_enabled, g.settings.glass_style)
-        };
-        apply_dwm_appearance(self.hwnd_main, look, glass, style);
+        }
         if let Some(ref ctrl) = self.chrome_ctrl {
             unsafe {
                 let _ = ctrl.SetIsVisible(true);
-                let _ = ctrl.SetBounds(RECT {
-                    left: 0,
-                    top: 0,
-                    right: (width - 1).max(1),
-                    bottom: height.max(1),
-                });
                 let _ = ctrl.SetBounds(RECT {
                     left: 0,
                     top: 0,
@@ -546,14 +554,113 @@ impl WebViewHost {
                 let _ = ctrl.NotifyParentWindowPositionChanged();
             }
         }
-        for tw in self.tabs.values() {
+        if let Some(ch) = self.chrome_hwnd {
             unsafe {
-                let _ = tw.ctrl.NotifyParentWindowPositionChanged();
+                let _ = SetWindowPos(
+                    ch,
+                    Some(HWND_BOTTOM),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
             }
         }
+        if !self.last_modal_hides {
+            for spec in &self.last_panes {
+                if let Some(tw) = self.tabs.get(&spec.tab_id) {
+                    unsafe {
+                        let _ = tw.ctrl.SetIsVisible(true);
+                        let _ = tw.ctrl.SetBounds(RECT {
+                            left: spec.rect.x,
+                            top: spec.rect.y,
+                            right: spec.rect.x + spec.rect.width.max(1),
+                            bottom: spec.rect.y + spec.rect.height.max(1),
+                        });
+                        let _ = tw.ctrl.NotifyParentWindowPositionChanged();
+                    }
+                }
+            }
+        }
+        if let Some(ref wv) = self.chrome_wv {
+            unsafe {
+                let js = w!("window.dispatchEvent(new Event('resize'));");
+                let _ = wv.ExecuteScript(js, None);
+            }
+        }
+        schedule_restore_settle(self.hwnd_main);
         force_redraw_tree(self.hwnd_main);
         self.app.emit_layout_sync();
         self.app.emit(HostCommand::SyncChromeUi);
+    }
+
+    pub fn on_restore_settle(&mut self, phase: u8) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } {
+            return;
+        }
+        let (w, h) = get_client_size(self.hwnd_main);
+        if w < 180 || h < 80 {
+            return;
+        }
+        let target_h = if phase == 1 { (h - 1).max(1) } else { h.max(1) };
+        if let Some(ref ctrl) = self.chrome_ctrl {
+            unsafe {
+                let _ = ctrl.SetIsVisible(true);
+                let _ = ctrl.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: w.max(1),
+                    bottom: target_h,
+                });
+                let _ = ctrl.NotifyParentWindowPositionChanged();
+            }
+        }
+        if let Some(ch) = self.chrome_hwnd {
+            unsafe {
+                let _ = SetWindowPos(
+                    ch,
+                    Some(HWND_BOTTOM),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+        if !self.last_modal_hides {
+            for spec in &self.last_panes {
+                if let Some(tw) = self.tabs.get(&spec.tab_id) {
+                    let th = if phase == 1 {
+                        (spec.rect.height - 1).max(1)
+                    } else {
+                        spec.rect.height.max(1)
+                    };
+                    unsafe {
+                        let _ = tw.ctrl.SetIsVisible(true);
+                        let _ = tw.ctrl.SetBounds(RECT {
+                            left: spec.rect.x,
+                            top: spec.rect.y,
+                            right: spec.rect.x + spec.rect.width.max(1),
+                            bottom: spec.rect.y + th,
+                        });
+                        let _ = tw.ctrl.NotifyParentWindowPositionChanged();
+                    }
+                }
+            }
+        }
+        force_redraw_tree(self.hwnd_main);
+        if phase >= 2 {
+            if let Some(ref wv) = self.chrome_wv {
+                unsafe {
+                    let js = w!("requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));");
+                    let _ = wv.ExecuteScript(js, None);
+                }
+            }
+            self.app.emit_layout_sync();
+            self.app.emit(HostCommand::SyncChromeUi);
+        }
     }
 
     pub fn push_chrome_state(&self) {
@@ -998,8 +1105,10 @@ impl WebViewHost {
                         }
                     } else {
                         unsafe {
-                            if IsIconic(self.hwnd_main).as_bool() {
+                            let was_iconic = IsIconic(self.hwnd_main).as_bool();
+                            if was_iconic {
                                 let _ = ShowWindow(self.hwnd_main, SW_RESTORE);
+                                schedule_restore_settle(self.hwnd_main);
                             } else {
                                 let _ = ShowWindow(self.hwnd_main, SW_SHOW);
                             }
@@ -2162,6 +2271,9 @@ impl WebViewHost {
         side_panel: Option<(String, RectSpec)>,
         modal_hides_tabs: bool,
     ) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } {
+            return;
+        }
         let was_modal_hides = self.last_modal_hides;
         let prev_live_tab = self.last_visible_live_tab;
         self.last_panes = panes.clone();
@@ -2211,6 +2323,9 @@ impl WebViewHost {
         };
 
         let (w, h) = get_client_size(self.hwnd_main);
+        if w < 180 || h < 80 {
+            return;
+        }
         if let Some(ref ctrl) = self.chrome_ctrl {
             unsafe {
                 let _ = ctrl.SetBounds(RECT {
@@ -2730,6 +2845,41 @@ impl WebViewHost {
                 let _ = args.SetHandled(true);
             }
         }
+    }
+
+    pub fn close_all(&mut self) {
+        for (_, tw) in self.tabs.drain() {
+            unsafe {
+                let _ = tw.ctrl.Close();
+            }
+        }
+        if let Some(ctrl) = self.peek_aux.ctrl.take() {
+            unsafe {
+                let _ = ctrl.Close();
+            }
+        }
+        self.peek_aux.wv = None;
+        if let Some(ctrl) = self.side_panel_aux.ctrl.take() {
+            unsafe {
+                let _ = ctrl.Close();
+            }
+        }
+        self.side_panel_aux.wv = None;
+        for (_, p) in self.popups.drain() {
+            if let Some(ctrl) = p.ctrl {
+                unsafe {
+                    let _ = ctrl.Close();
+                }
+            }
+        }
+        if let Some(ctrl) = self.chrome_ctrl.take() {
+            unsafe {
+                let _ = ctrl.Close();
+            }
+        }
+        self.chrome_wv = None;
+        self.env = None;
+        self.self_rc = None;
     }
 
     fn read_istream_bytes(stream: &IStream) -> Option<Vec<u8>> {

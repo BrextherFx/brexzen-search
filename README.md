@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="assets/icons/Search_256.png" width="92" height="92" alt="Brexzen Search Liquid Glass Logo" />
+<img src="assets/icons/Search_256.png" width="92" height="92" alt="Brexzen Search Obsidian Silver Logo" />
 
 # Brexzen Search
 
 **Fast, spatial Windows & Android browser powered by Rust, Chromium / WebView2, React, and Jetpack Compose.**
 
 <p>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Release-v1.0.43-6366f1?style=flat-square&logo=github" alt="Release v1.0.43" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Windows_Lite-4.64_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.64 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Windows_Chromium-128.59_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 128.59 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Android_APK-2.23_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.23 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Release-v1.0.44-6366f1?style=flat-square&logo=github" alt="Release v1.0.44" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Windows_Lite-5.35_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 5.35 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Windows_Chromium-129.31_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 129.31 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Android_APK-2.15_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.15 MB" /></a>
   <img src="https://img.shields.io/badge/Stack-Rust_%2B_React_%2B_Compose-18181b?style=flat-square" alt="Rust + React + Jetpack Compose" />
 </p>
 
@@ -18,7 +18,7 @@
   <a href="#download">Download</a> ·
   <a href="#visual-tour">Visual Tour</a> ·
   <a href="#features">Features</a> ·
-  <a href="#whats-new-in-v1043">What's New</a> ·
+  <a href="#whats-new-in-v1044">What's New</a> ·
   <a href="#size--performance-engineering">Size Optimization</a> ·
   <a href="#build-from-source">Build from Source</a>
 </p>
@@ -38,13 +38,13 @@
 
 ## Download
 
-All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.43 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43) page.
+All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.44 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44) page.
 
 | Edition | Platform & Engine | Installer / APK | Portable ZIP | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.43-win-x64.exe` (**4.64 MB**) | `BrexzenSearchLite-1.0.43-win-x64-portable.zip` (**2.62 MB**) | Ultra-fast lightweight desktop install (`5.42 MB` exe) |
-| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.43-win-x64.exe` (**128.59 MB**) | `BrexzenSearch-1.0.43-win-x64-portable.zip` (**176.10 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
-| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.43.apk` (**2.23 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
+| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.44-win-x64.exe` (**5.35 MB**) | `BrexzenSearchLite-1.0.44-win-x64-portable.zip` (**2.58 MB**) | Ultra-fast lightweight desktop install (`5.38 MB` exe) |
+| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.44-win-x64.exe` (**129.31 MB**) | `BrexzenSearch-1.0.44-win-x64-portable.zip` (**176.04 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
+| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.44.apk` (**2.15 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
 
 ---
 
@@ -79,7 +79,20 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 ---
 
-## What's New in v1.0.43
+## What's New in v1.0.44
+
+- **Obsidian-Violet Sculpted Silver `B` Logo:** Refined the brand mark across Windows Standalone, Windows Lite, Android, and installers into a deep obsidian-black rounded tile with a royal-violet radial backlight glow and a sculpted 3D pearlescent silver calligraphic ribbon `B`.
+- **Windows 11 Minimize → Restore, DirectComposition & Zombie-Exit Fixes (`win32/mod.rs`, `webview_lite.rs`, `lite_main.rs`, `brex_chromium/src/app.rs`, `host.rs`, `lib.rs`):**
+  - Replaced `DWM_SYSTEMBACKDROP_TYPE` Mica/Acrylic attributes with `DWMSBT_NONE` (`1`) and painted `WM_ERASEBKGND` with an opaque theme-matched brush under `WS_CLIPCHILDREN` so Windows 11 blur/glass backdrops never punch through restored child web views.
+  - Disabled Chromium native occlusion throttling (`CalculateNativeWinOcclusion`, `DirectCompositionUseNV12DecodeSwapChain`, `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`), synced `WM_MOVE` position notifications, restored all visible active pane controllers/HWNDs (`SetIsVisible(true)` / `ShowWindow(SW_SHOWNA)` + `NotifyParentWindowPositionChanged()`), and added a three-phase post-minimize settle timer (`70ms` / `180ms` / `340ms` after Windows 11's un-minimize animation).
+  - Isolated Windows Lite and Standalone CEF single-instance named pipes and fixed `WebViewHost::close_all()` + `Rc` self-cycle cleanup so closing `BrexzenSearchLite.exe` exits cleanly with zero lingering background process.
+- **Polar Glass Styled Windows Installers (`BrexzenSearchSetup` & `BrexzenSearchLiteSetup`):** Upgraded to Inno Setup 6.7.3 `modern dynamic polar hidebevels includetitlebar` with adaptive Dark (`#0B0E18`) and Light (`#F4F6FB`) full-page orbital backgrounds, enabled Welcome page showcasing the frosted Glass Edition card (`WizardImageStretch=yes`), transparent HiDPI PNG header logo, `BeveledLabel`, and refined `Segoe UI` typography.
+- **Cross-Platform `v1.0.44` Alignment & Live Verification:** Synchronized Android (`versionCode 10044`, `8/8` unit tests), Windows Lite (`14/14` unit tests + live maximized Liquid Glass `SC_RESTORE` + clean `WM_CLOSE` exit check), and Windows Standalone Chromium (`41/41` workspace tests + `57/57` live CDP E2E checks).
+
+<details>
+<summary><strong>Previous Releases: v1.0.43, v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+
+### v1.0.43 — Brexzen Search Rebrand, Reader Mode & Clean Groups
 
 - **Brexzen Search Rebrand & Studio Liquid Glass 3D Logo:** Rebranded across Windows Standalone, Windows Lite, and Android as **Brexzen Search**, anchored by a sculpted Liquid Glass 3D app icon (`assets/icons/Search_256.png`, `Search.ico`, Android adaptive launcher mipmaps) combining a deep velvet purple-obsidian tile, translucent aqua-sapphire glass pebble, and pearlescent silver calligraphic `B`.
 - **Native Windows Logo Embedding (`build.rs`, `win32/mod.rs`, `BrexzenSearchSetup.iss`):** Fixed missing `.rc` icon compilation (`winres.h` removal + strict `rc.exe` check) and added direct PE `RT_GROUP_ICON #1` injection into `BrexzenSearch.exe`, `BrexzenSearch.dll`, and `BrexzenSearchLite.exe` alongside `LoadImageW` (`ICON_BIG`/`ICON_SMALL`) + `WM_SETICON` runtime binding so Desktop shortcuts, File Explorer, Taskbar, and window frames always display the Brexzen logo.
@@ -88,9 +101,6 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 - **Clean Minimal Sidebar Tab Groups (`Sidebar.tsx`, `shell.css`, `messages.rs`):** Replaced noisy count badges/dots with clean translucent `.group-card` folders (`Group 1 ⌄`), auto-numbered creation, inline double-click renaming, hover-only `+` new-tab / `×` ungroup actions, and recursive nested group cleanup without losing tabs.
 - **Styled Dark & Light HiDPI Installers (`BrexzenSearchSetup.iss`, `BrexzenSearchLiteSetup.iss`):** Custom `100%` + `200%` HiDPI frosted-glass wizard banners adapting automatically to Windows Dark and Light modes.
 - **BugHunter Security & Stability Hardening:** UTF-8 char-safe hover URL truncation, origin-verified WebView2 shell IPC messages, HTTPS-only autofill & trusted GitHub release host verification (`crates/brex_services` + Android `AppUpdateManager.kt`), bounded 64 KB named-pipe reads, AI API-key log redaction, and hardened Android WebView file/content scheme isolation (`android:allowBackup="false"`).
-
-<details>
-<summary><strong>Previous Releases: v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
 
 ### v1.0.42 — Windows Lite Edition, Slimmer Builds & Modular Engine
 - Introduced **Brexzen Search Lite** powered by Windows Edge WebView2 (`BrexzenSearchLite.exe`), slimmed CEF staging (`en-US.pak` + `lzma2/ultra64` + LTO symbol stripping), refactored the bridge into 8 focused modules, added React `React.lazy()` code splitting, and shrank Android R8 resources.
@@ -122,19 +132,19 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 ## Size & Performance Engineering
 
-Brexzen Search pairs a ~4.6 MB **Windows Lite** WebView2 target with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `308.96 KB` / `94.67 KB` gzip), and Android R8 shrinking:
+Brexzen Search pairs a ~5.35 MB **Windows Lite** WebView2 target with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `308.96 KB` / `94.67 KB` gzip), and Android R8 shrinking:
 
-| Artifact (`v1.0.43`) | Unpacked / Binary Size | Installer / Package Size |
+| Artifact (`v1.0.44`) | Unpacked / Binary Size | Installer / Package Size |
 | :--- | ---: | ---: |
-| **Windows Lite (`BrexzenSearchLite`)** | **5.42 MB** (`5,680,128` B) `.exe` | **4.64 MB** Setup / **2.62 MB** ZIP |
-| **Windows Standalone CEF (`BrexzenSearch`)** | **4.05 MB** `.exe` + **6.00 MB** `.dll` | **128.59 MB** Setup / **176.10 MB** ZIP |
-| **Android Release APK (`BrexzenSearch-Android`)** | **2.23 MB** (`2,334,362` B) signed APK | — |
+| **Windows Lite (`BrexzenSearchLite`)** | **5.38 MB** (`5,644,288` B) `.exe` | **5.35 MB** Setup / **2.58 MB** ZIP |
+| **Windows Standalone CEF (`BrexzenSearch`)** | **4.02 MB** `.exe` + **5.96 MB** `.dll` | **129.31 MB** Setup / **176.04 MB** ZIP |
+| **Android Release APK (`BrexzenSearch-Android`)** | **2.15 MB** (`2,256,778` B) signed APK | — |
 
 ---
 
 ## Build from Source
 
-### Windows 10/11 x64 — Lite Edition (WebView2, ~4.6 MB)
+### Windows 10/11 x64 — Lite Edition (WebView2, ~5.35 MB)
 Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer packaging).
 
 ```powershell

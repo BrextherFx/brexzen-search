@@ -21,8 +21,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetClientRect, GetWindowRect, IsWindow, SetWindowPos, ShowWindow, HWND_BOTTOM,
-    HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNA,
+    DestroyWindow, GetClientRect, GetWindowRect, IsIconic, IsWindow, SetWindowPos, ShowWindow,
+    HWND_BOTTOM, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNA,
 };
 
 use crate::app::{BREX_SCHEME, BREX_SHELL_HOST};
@@ -41,6 +42,7 @@ pub struct ChromiumHost {
     last_pane_rect: HashMap<BrowserRole, RectBounds>,
     hidden_roles: HashSet<BrowserRole>,
     visible_roles: HashSet<BrowserRole>,
+    last_active_panes: Vec<(BrowserRole, RectBounds)>,
     last_shell_size: Option<(i32, i32)>,
     next_cdp_id: AtomicI32,
     devtools_attached: HashSet<i32>,
@@ -94,6 +96,7 @@ impl ChromiumHost {
             last_pane_rect: HashMap::new(),
             hidden_roles: HashSet::new(),
             visible_roles: HashSet::new(),
+            last_active_panes: Vec::new(),
             last_shell_size: None,
             next_cdp_id: AtomicI32::new(100),
             devtools_attached: HashSet::new(),
@@ -259,6 +262,9 @@ impl ChromiumHost {
     }
 
     pub fn resize_shell(&mut self, width: i32, height: i32) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } || width < 180 || height < 80 {
+            return;
+        }
         let w = width.max(1);
         let h = height.max(1);
         if let Some(shell) = self.browser_for(BrowserRole::Shell) {
@@ -287,23 +293,16 @@ impl ChromiumHost {
 
     pub fn set_minimized(&mut self, minimized: bool) {
         if minimized {
+            // Do not call was_hidden(1) on Shell or child panes during minimize:
+            // leaving Chromium's Alloy compositor awake prevents Windows 11 DComp surface loss.
             self.last_shell_size = None;
-            if let Some(shell) = self.browser_for(BrowserRole::Shell) {
-                if let Some(h) = shell.host() {
-                    h.was_hidden(1);
-                }
-            }
-            for &role in &self.visible_roles {
-                if let Some(b) = self.browser_for(role) {
-                    if let Some(h) = b.host() {
-                        h.was_hidden(1);
-                    }
-                }
-            }
         }
     }
 
     pub fn restore_from_minimize(&mut self, width: i32, height: i32) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } || width < 180 || height < 80 {
+            return;
+        }
         let w = width.max(1);
         let h = height.max(1);
         self.last_shell_size = None;
@@ -320,10 +319,106 @@ impl ChromiumHost {
                         Some(HWND_BOTTOM),
                         0,
                         0,
-                        (w - 1).max(1),
+                        w,
                         h,
                         SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
                     );
+                    let _ = RedrawWindow(
+                        Some(hwnd),
+                        None,
+                        None,
+                        RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                    );
+                }
+                self.last_shell_size = Some((w, h));
+            }
+            if let Some(h_host) = shell.host() {
+                h_host.was_hidden(0);
+                h_host.was_resized();
+            }
+        }
+    }
+
+    pub fn notify_moved(&self) {
+        if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+            if let Some(h) = shell.host() {
+                h.notify_move_or_resize_started();
+            }
+        }
+        for (role, _) in &self.last_active_panes {
+            if let Some(b) = self.browser_for(*role) {
+                if let Some(h) = b.host() {
+                    h.notify_move_or_resize_started();
+                }
+            }
+        }
+    }
+
+    pub fn settle_restore_frame(&mut self, phase: u8) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } {
+            return;
+        }
+        let (w, h) = self.client_rect();
+        if w < 180 || h < 80 {
+            return;
+        }
+        let panes = self.last_active_panes.clone();
+
+        if phase == 1 {
+            if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+                if let Some(hwnd) = Self::child_hwnd(&shell) {
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            Some(HWND_BOTTOM),
+                            0,
+                            0,
+                            w,
+                            (h - 1).max(1),
+                            SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                        );
+                    }
+                    self.last_shell_size = Some((w, (h - 1).max(1)));
+                }
+                if let Some(h_host) = shell.host() {
+                    h_host.was_hidden(0);
+                    h_host.was_resized();
+                }
+            }
+            for (role, rect) in panes {
+                if let Some(b) = self.browser_for(role) {
+                    if let Some(hwnd) = Self::child_hwnd(&b) {
+                        unsafe {
+                            let _ = SetWindowPos(
+                                hwnd,
+                                Some(HWND_TOP),
+                                rect.x,
+                                rect.y,
+                                rect.width.max(1),
+                                (rect.height - 1).max(1),
+                                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                            );
+                        }
+                    }
+                    if let Some(h_host) = b.host() {
+                        h_host.was_hidden(0);
+                        h_host.was_resized();
+                    }
+                }
+            }
+            return;
+        }
+
+        // Phase 2 (~180ms) & Phase 3 (~340ms post-DWM animation): restore exact bounds & kick compositor
+        self.last_shell_size = None;
+        self.last_pane_rect.clear();
+        self.visible_roles.clear();
+        self.hidden_roles.clear();
+
+        if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+            if let Some(hwnd) = Self::child_hwnd(&shell) {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
                     let _ = SetWindowPos(
                         hwnd,
                         Some(HWND_BOTTOM),
@@ -346,6 +441,46 @@ impl ChromiumHost {
                 h_host.was_hidden(0);
                 h_host.notify_move_or_resize_started();
                 h_host.was_resized();
+            }
+            if let Some(frame) = shell.main_frame() {
+                frame.execute_java_script(
+                    Some(&CefString::from(
+                        "requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));",
+                    )),
+                    Some(&CefString::from("brex://app/ipc")),
+                    0,
+                );
+            }
+        }
+        for (role, rect) in panes {
+            if let Some(b) = self.browser_for(role) {
+                if let Some(hwnd) = Self::child_hwnd(&b) {
+                    unsafe {
+                        let _ = ShowWindow(hwnd, SW_SHOWNA);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            Some(HWND_TOP),
+                            rect.x,
+                            rect.y,
+                            rect.width.max(1),
+                            rect.height.max(1),
+                            SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                        );
+                        let _ = RedrawWindow(
+                            Some(hwnd),
+                            None,
+                            None,
+                            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                        );
+                    }
+                    self.last_pane_rect.insert(role, rect);
+                    self.visible_roles.insert(role);
+                }
+                if let Some(h_host) = b.host() {
+                    h_host.was_hidden(0);
+                    h_host.notify_move_or_resize_started();
+                    h_host.was_resized();
+                }
             }
         }
     }
@@ -695,7 +830,13 @@ impl ChromiumHost {
         modal_hides_tabs: bool,
         cutouts: &[RectBounds],
     ) {
+        if unsafe { IsIconic(self.hwnd_main).as_bool() } {
+            return;
+        }
         let (w, h) = self.client_rect();
+        if w < 180 || h < 80 {
+            return;
+        }
         self.resize_shell(w, h);
 
         let dpi_scale = unsafe {
@@ -704,6 +845,14 @@ impl ChromiumHost {
         };
         let card_r = (10.0 * dpi_scale).round() as i32;
         let pane_map: HashMap<Uuid, RectBounds> = panes.into_iter().map(|p| (p.tab_id, p.rect)).collect();
+        if modal_hides_tabs {
+            self.last_active_panes.clear();
+        } else {
+            self.last_active_panes = pane_map
+                .iter()
+                .map(|(&tid, &r)| (BrowserRole::Tab(tid), r))
+                .collect();
+        }
 
         let roles_and_browsers: Vec<(BrowserRole, Browser)> = self
             .client_state

@@ -52,9 +52,13 @@ fn main() {
         .expect("tokio runtime");
     let _rt_guard = rt.enter();
 
+    let lite_pipe = format!(
+        "BrexzenSearchLite_SingleInstance_{}",
+        std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string())
+    );
     let has_smoke = args.iter().any(|a| a.starts_with("--smoke-timeout-ms="));
     let bypass_single = has_smoke || args.iter().any(|a| a == "--new-instance");
-    if !bypass_single && rt.block_on(SingleInstancePipe::try_forward_to_existing(&args, None)) {
+    if !bypass_single && rt.block_on(SingleInstancePipe::try_forward_to_existing(&args, Some(&lite_pipe))) {
         return;
     }
 
@@ -97,6 +101,13 @@ fn main() {
     let pending_restore_wake = Rc::clone(&pending_restore);
     let pending_restore_ev = Rc::clone(&pending_restore);
 
+    enum PostWinAction {
+        DragMove,
+        DragResize(isize),
+        Minimize,
+        MaximizeRestore,
+    }
+
     let hwnd = create_main_window(
         "Brexzen Search Lite",
         saved_rect,
@@ -134,8 +145,22 @@ fn main() {
                     }
                 }
             }
+            WindowEvent::Moved => {
+                if let Some(ref h) = *host_ev.borrow() {
+                    if let Ok(mut hm) = h.try_borrow_mut() {
+                        hm.on_moved();
+                    }
+                }
+            }
+            WindowEvent::RestoreSettle { phase } => {
+                if let Some(ref h) = *host_ev.borrow() {
+                    if let Ok(mut hm) = h.try_borrow_mut() {
+                        hm.on_restore_settle(phase);
+                    }
+                }
+            }
             WindowEvent::Wake => {
-                let mut post_drag: Option<(windows::Win32::Foundation::HWND, Option<isize>)> = None;
+                let mut post_action: Option<(windows::Win32::Foundation::HWND, PostWinAction)> = None;
                 if let Some(ref h) = *host_ev.borrow() {
                     if let Ok(mut hm) = h.try_borrow_mut() {
                         let main_hwnd = hm.hwnd_main;
@@ -149,10 +174,16 @@ fn main() {
                                         deferred_layout = Some(cmd);
                                     }
                                     HostCommand::WindowAction(WindowCmd::DragMove) => {
-                                        post_drag = Some((main_hwnd, None));
+                                        post_action = Some((main_hwnd, PostWinAction::DragMove));
                                     }
                                     HostCommand::WindowAction(WindowCmd::DragResize(ht)) => {
-                                        post_drag = Some((main_hwnd, Some(ht)));
+                                        post_action = Some((main_hwnd, PostWinAction::DragResize(ht)));
+                                    }
+                                    HostCommand::WindowAction(WindowCmd::Minimize) => {
+                                        post_action = Some((main_hwnd, PostWinAction::Minimize));
+                                    }
+                                    HostCommand::WindowAction(WindowCmd::MaximizeRestore) => {
+                                        post_action = Some((main_hwnd, PostWinAction::MaximizeRestore));
                                     }
                                     other => hm.process_command(other),
                                 }
@@ -171,15 +202,46 @@ fn main() {
                         }
                         drop(hm);
                     }
-                    if let Some((main_hwnd, hit_opt)) = post_drag {
-                        match hit_opt {
-                            Some(ht) => drag_resize_window(main_hwnd, ht),
-                            None => drag_move_window(main_hwnd),
-                        }
-                        let (w, h_sz) = get_client_size(main_hwnd);
-                        let max = is_window_zoomed(main_hwnd);
-                        if let Ok(mut hm) = h.try_borrow_mut() {
-                            hm.resize_chrome(w, h_sz, max);
+                    if let Some((main_hwnd, act)) = post_action {
+                        match act {
+                            PostWinAction::DragMove => {
+                                drag_move_window(main_hwnd);
+                                let (w, h_sz) = get_client_size(main_hwnd);
+                                let max = is_window_zoomed(main_hwnd);
+                                if let Ok(mut hm) = h.try_borrow_mut() {
+                                    hm.resize_chrome(w, h_sz, max);
+                                }
+                            }
+                            PostWinAction::DragResize(ht) => {
+                                drag_resize_window(main_hwnd, ht);
+                                let (w, h_sz) = get_client_size(main_hwnd);
+                                let max = is_window_zoomed(main_hwnd);
+                                if let Ok(mut hm) = h.try_borrow_mut() {
+                                    hm.resize_chrome(w, h_sz, max);
+                                }
+                            }
+                            PostWinAction::Minimize => unsafe {
+                                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                    main_hwnd,
+                                    windows::Win32::UI::WindowsAndMessaging::SW_MINIMIZE,
+                                );
+                            },
+                            PostWinAction::MaximizeRestore => unsafe {
+                                let is_max = is_window_zoomed(main_hwnd);
+                                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                    main_hwnd,
+                                    if is_max {
+                                        windows::Win32::UI::WindowsAndMessaging::SW_RESTORE
+                                    } else {
+                                        windows::Win32::UI::WindowsAndMessaging::SW_MAXIMIZE
+                                    },
+                                );
+                                let (w, h_sz) = get_client_size(main_hwnd);
+                                let max_now = is_window_zoomed(main_hwnd);
+                                if let Ok(mut hm) = h.try_borrow_mut() {
+                                    hm.resize_chrome(w, h_sz, max_now);
+                                }
+                            },
                         }
                     }
                 }
@@ -244,7 +306,7 @@ fn main() {
 
     // Background Windows Integrations
     let app_ipc = Arc::clone(&app);
-    let _single_pipe = SingleInstancePipe::start(None, move |incoming| {
+    let _single_pipe = SingleInstancePipe::start(Some(&lite_pipe), move |incoming| {
         let mut opened = false;
         for arg in incoming {
             if arg.starts_with("--") || arg.trim().is_empty() {
@@ -372,10 +434,20 @@ fn main() {
 
     run_message_loop();
 
+    drop(_single_pipe);
+    drop(_agent_pipe);
+    if let Some(h_rc) = host_slot.borrow_mut().take() {
+        if let Ok(mut hm) = h_rc.try_borrow_mut() {
+            hm.close_all();
+        }
+        drop(h_rc);
+    }
     drop(shot_watcher);
     drop(hotkey_svc);
     app.persist_all();
+    rt.shutdown_timeout(std::time::Duration::from_millis(400));
     unsafe {
         CoUninitialize();
     }
+    std::process::exit(0);
 }

@@ -9,8 +9,17 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 24, fontWeight: 700 }}>
-            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.43'}
+            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.44'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Windows 11 Minimize/Restore Compositor Fix &amp; Polar Glass Setup (v1.0.44)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Eliminated the blank/blurred window bug when minimizing and restoring in Glass mode by fixing DWM system backdrop
+            detachment, guarding iconic CEF/WebView2 geometry layouts, disabling native occlusion throttling, and running a two-phase
+            compositor wake settle. Also refreshed Windows Setup wizards with adaptive Dark &amp; Light Polar Glass artwork.
+          </p>
         </div>
 
         <div className="card-section">

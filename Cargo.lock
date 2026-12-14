@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "brex_app"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "brex_browser",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "brex_browser"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "brex_core",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "brex_chromium"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "brex_core",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "brex_core"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "chrono",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "brex_data"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "brex_core",
@@ -409,14 +409,14 @@ dependencies = [
 
 [[package]]
 name = "brex_downloads"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "uuid",
 ]
 
 [[package]]
 name = "brex_ipc"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "brex_core",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "brex_services"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "brex_core",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "brex_win"
-version = "1.0.45"
+version = "1.0.46"
 dependencies = [
  "anyhow",
  "brex_core",

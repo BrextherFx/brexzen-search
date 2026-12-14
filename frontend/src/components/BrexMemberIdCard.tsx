@@ -552,7 +552,7 @@ export function BrexMemberIdCard({
                   ))}
                 </div>
                 <div className="idc-ed-back-meta">
-                  <span>{preview ? 'DRAFT · V1.0.45' : 'BREXZEN v1.0.45'}</span>
+                  <span>{preview ? 'DRAFT · V1.0.46' : 'BREXZEN v1.0.46'}</span>
                   <span>{serial}</span>
                 </div>
               </div>

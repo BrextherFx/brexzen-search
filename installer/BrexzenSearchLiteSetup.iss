@@ -1,10 +1,11 @@
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.45"
+#define MyAppVersion "1.0.46"
 #endif
 #define MyAppName "Brexzen Search Lite"
 #define MyAppPublisher "Brexzen Search Contributors"
 #define MyAppExeName "BrexzenSearchLite.exe"
 #define MyAppProgId "BrexzenSearchLiteHTML"
+#define MyAppSetupSubtitle "Lightweight browser built for focus."
 
 [Setup]
 AppId={{91F2C53A-1D0B-4B99-8C2E-6E40A19F8801}
@@ -37,18 +38,20 @@ OutputBaseFilename=BrexzenSearchLiteSetup-{#MyAppVersion}-win-x64
 SetupIconFile=..\assets\icons\Search.ico
 UninstallDisplayIcon={app}\{#MyAppExeName},0
 DisableWelcomePage=no
-WizardImageFile=assets\wizard-light.bmp,assets\wizard-light-200.bmp
-WizardImageFileDynamicDark=assets\wizard-dark.bmp,assets\wizard-dark-200.bmp
-WizardSmallImageFile=assets\wizard-small.png,assets\wizard-small-200.png
-WizardSmallImageFileDynamicDark=assets\wizard-small.png,assets\wizard-small-200.png
+DisableDirPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+WizardImageFile=
+WizardSmallImageFile=
 WizardBackImageFile=assets\wizard-bg-light.png
 WizardBackImageFileDynamicDark=assets\wizard-bg-dark.png
-WizardBackColor=#F4F6FB
-WizardBackColorDynamicDark=#0B0E18
-WizardImageBackColor=#F4F6FB
-WizardImageBackColorDynamicDark=#0B0E18
-WizardBackImageOpacity=235
+WizardBackColor=#FFFFFF
+WizardBackColorDynamicDark=#101219
+WizardImageBackColor=#FFFFFF
+WizardImageBackColorDynamicDark=#101219
+WizardBackImageOpacity=255
 WizardImageStretch=yes
+WizardSizePercent=100
 Compression=lzma2/ultra64
 LZMAUseSeparateProcess=yes
 SolidCompression=yes
@@ -56,45 +59,31 @@ WizardStyle=modern dynamic polar hidebevels includetitlebar
 MinVersion=10.0.17763
 
 [Messages]
-WelcomeLabel1=Welcome to Brexzen Search Lite
-WelcomeLabel2=This wizard installs Brexzen Search Lite {#MyAppVersion} — ultra-compact (~4 MB) spatial browsing powered by Microsoft Edge WebView2.%n%nClick Next to install cleanly in seconds.
-FinishedHeadingLabel=Brexzen Search Lite is Ready
-FinishedLabelNoIcons=Brexzen Search Lite {#MyAppVersion} has been installed on your computer.
-FinishedLabel=Brexzen Search Lite {#MyAppVersion} has been installed cleanly. Launch now to mint your 3D Member ID Pass.
-BeveledLabel=Brexzen Search Lite v{#MyAppVersion} · WebView2 Edition
+WelcomeLabel1=Brexzen Search Lite
+WelcomeLabel2=Lightweight Edge WebView2 browser built for calm focus.
+FinishedHeadingLabel=You're all set!
+FinishedLabelNoIcons=Brexzen Search Lite has been installed.
+FinishedLabel=Brexzen Search Lite is ready to open.
+BeveledLabel=
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-
-[Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Dirs]
 Name: "{app}"; Permissions: users-readexec
 
 [Files]
 Source: "..\publish\win-x64-lite\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "assets\wizard-logo-light.bmp"; Flags: dontcopy
+Source: "assets\wizard-logo-dark.bmp"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
 
 [Run]
 Filename: "icacls.exe"; Parameters: """{app}"" /grant ""*S-1-15-2-1:(OI)(CI)(RX)"" /grant ""*S-1-15-2-2:(OI)(CI)(RX)"" /grant ""*S-1-5-32-545:(OI)(CI)(RX)"" /T /Q"; Flags: runhidden waituntilterminated
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifsilent
 
-[Code]
-procedure InitializeWizard();
-begin
-  WizardForm.Font.Name := 'Segoe UI';
-  WizardForm.WelcomeLabel1.Font.Name := 'Segoe UI';
-  WizardForm.WelcomeLabel1.Font.Size := 17;
-  WizardForm.WelcomeLabel1.Font.Style := [fsBold];
-  WizardForm.FinishedHeadingLabel.Font.Name := 'Segoe UI';
-  WizardForm.FinishedHeadingLabel.Font.Size := 17;
-  WizardForm.FinishedHeadingLabel.Font.Style := [fsBold];
-  WizardForm.PageNameLabel.Font.Name := 'Segoe UI';
-  WizardForm.PageNameLabel.Font.Size := 11;
-  WizardForm.PageNameLabel.Font.Style := [fsBold];
-end;
+#include "shared-setup-ui.iss"

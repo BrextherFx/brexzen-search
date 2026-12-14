@@ -4,11 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
-  Layers,
-  Palette,
-  Shield,
   Sparkles,
-  UserCheck,
 } from 'lucide-react';
 import { BrexMemberIdCard } from '../../components/BrexMemberIdCard';
 import { postToHost } from '../../services/ipc';
@@ -16,10 +12,10 @@ import { useBrowserStore } from '../../stores/browserStore';
 import { appAssetUrl, OFFICIAL_SWATCH_FALLBACK } from '../../utils/browser';
 
 const SETUP_STEPS = [
-  { key: 'look', label: '1. Look' },
-  { key: 'workspace', label: '2. Workspace' },
-  { key: 'privacy', label: '3. Privacy & AI' },
-  { key: 'identity', label: '4. Your ID' },
+  { key: 'look', label: 'Look' },
+  { key: 'workspace', label: 'Workspace' },
+  { key: 'privacy', label: 'Privacy & AI' },
+  { key: 'identity', label: 'Your ID' },
 ];
 
 const SUGGESTED_ROLES = [
@@ -79,15 +75,14 @@ export function WelcomeModal() {
 
   return (
     <div className="setup-backdrop">
-      <div className="setup-shell" onClick={(e) => e.stopPropagation()}>
-        {/* Arc-inspired Top Ribbon */}
+      <div
+        className={`setup-shell ${step === 3 ? 'is-wide' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="setup-topbar">
           <div className="setup-brand">
-            <img src={appAssetUrl('/icon.png')} alt="" style={{ width: 22, height: 22, borderRadius: 6 }} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.1 }}>Brexzen Search</div>
-              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Chromium Setup</div>
-            </div>
+            <img src={appAssetUrl('/icon.png')} alt="" style={{ width: 20, height: 20, borderRadius: 5 }} />
+            <span style={{ fontWeight: 650, fontSize: 13 }}>Brexzen Search</span>
           </div>
 
           <div className="setup-progress-track" role="tablist" aria-label="Onboarding steps">
@@ -95,39 +90,38 @@ export function WelcomeModal() {
               <button
                 key={st.key}
                 type="button"
-                className={`setup-step-pill ${idx === step ? 'is-active' : idx < step ? 'is-done' : ''}`}
+                title={st.label}
+                aria-label={st.label}
+                aria-selected={idx === step}
+                className={`setup-step-bar ${idx === step ? 'is-active' : idx < step ? 'is-done' : ''}`}
                 onClick={() => {
                   setValidationMsg('');
                   setStep(idx);
                 }}
-              >
-                {idx < step && <Check size={11} />}
-                {st.label}
-              </button>
+              />
             ))}
           </div>
 
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm btn-ghost"
             onClick={() => persistIdentityAndFinish()}
           >
             Skip Setup
           </button>
         </div>
 
-        {/* Main Content Stage */}
         <div className="setup-content">
           {step === 0 && (
             <>
               <div className="setup-hero-head">
-                <div className="setup-kicker">
-                  <Sparkles size={12} /> Welcome to your calmer browser
-                </div>
+                <img
+                  src={appAssetUrl('/icon.png')}
+                  alt="Brexzen Search Logo"
+                  className="setup-hero-emblem"
+                />
                 <h2>Meet Brexzen Search</h2>
-                <p>
-                  Native Chromium speed inside a translucent Rust glass shell. Pick the vibe for your workspace.
-                </p>
+                <p>Fast, quiet browser designed for calm focus.</p>
               </div>
 
               <div className="setup-look-grid">
@@ -138,14 +132,14 @@ export function WelcomeModal() {
                     postToHost({ type: 'update_settings', patch: { look: 'dark', homeTheme: 'orbitalEclipse' } })
                   }
                 >
-                  <div className="setup-look-preview dark" style={{ background: 'radial-gradient(circle at 20% 50%, #9b3520 0%, #2b1411 32%, #090a0e 74%)' }}>
-                    <div style={{ width: 26, borderRadius: 6, background: 'rgba(255,255,255,0.08)' }} />
-                    <div style={{ flex: 1, borderRadius: 6, background: 'rgba(255,255,255,0.04)' }} />
+                  <div
+                    className="setup-look-preview dark"
+                    style={{ background: 'radial-gradient(circle at 22% 52%, #9b3520 0%, #2b1411 32%, #090a0e 76%)' }}
+                  >
+                    <div style={{ width: 20, borderRadius: 5, background: 'rgba(255,255,255,0.1)' }} />
+                    <div style={{ flex: 1, borderRadius: 5, background: 'rgba(255,255,255,0.04)' }} />
                   </div>
-                  <div>
-                    <div style={{ fontWeight: 650, fontSize: 13 }}>Eclipse Noir</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Orbital stipple dark wallpaper</div>
-                  </div>
+                  <div className="setup-look-label">Eclipse Noir</div>
                 </button>
 
                 <button
@@ -155,14 +149,14 @@ export function WelcomeModal() {
                     postToHost({ type: 'update_settings', patch: { look: 'light', homeTheme: 'orbitalZenith' } })
                   }
                 >
-                  <div className="setup-look-preview light" style={{ background: 'radial-gradient(circle at 50% 45%, #3d4856 0%, #9fb1c4 18%, #e9e6df 56%)' }}>
-                    <div style={{ width: 26, borderRadius: 6, background: 'rgba(15,23,42,0.12)' }} />
-                    <div style={{ flex: 1, borderRadius: 6, background: 'rgba(255,255,255,0.58)' }} />
+                  <div
+                    className="setup-look-preview light"
+                    style={{ background: 'radial-gradient(circle at 50% 45%, #3d4856 0%, #9fb1c4 18%, #ebe8e1 58%)' }}
+                  >
+                    <div style={{ width: 20, borderRadius: 5, background: 'rgba(15,23,42,0.12)' }} />
+                    <div style={{ flex: 1, borderRadius: 5, background: 'rgba(255,255,255,0.62)' }} />
                   </div>
-                  <div>
-                    <div style={{ fontWeight: 650, fontSize: 13 }}>Zenith Ivory</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Archival paper orbital studio</div>
-                  </div>
+                  <div className="setup-look-label">Zenith Ivory</div>
                 </button>
 
                 <button
@@ -173,25 +167,20 @@ export function WelcomeModal() {
                   }
                 >
                   <div className="setup-look-preview horizon">
-                    <div style={{ width: 26, borderRadius: 6, background: 'rgba(147,197,253,0.2)' }} />
-                    <div style={{ flex: 1, borderRadius: 6, background: 'rgba(255,255,255,0.08)' }} />
+                    <div style={{ width: 20, borderRadius: 5, background: 'rgba(147,197,253,0.22)' }} />
+                    <div style={{ flex: 1, borderRadius: 5, background: 'rgba(255,255,255,0.08)' }} />
                   </div>
-                  <div>
-                    <div style={{ fontWeight: 650, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <Palette size={13} /> Horizon Blue
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Signature cosmic cobalt hero</div>
-                  </div>
+                  <div className="setup-look-label">Horizon Blue</div>
                 </button>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'center' }}>
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-sm btn-ghost"
                   onClick={() => persistIdentityAndFinish('search://importing')}
                 >
-                  Import Bookmarks &amp; Passwords from Chrome / Edge / Arc…
+                  Import Bookmarks &amp; Passwords…
                 </button>
               </div>
             </>
@@ -200,20 +189,15 @@ export function WelcomeModal() {
           {step === 1 && (
             <>
               <div className="setup-hero-head">
-                <div className="setup-kicker">
-                  <Layers size={12} /> Command Bar &amp; Split Workspaces
-                </div>
-                <h2>Designed like a Command Center</h2>
-                <p>Configure floating navigation, Split View panes, and load a ready-to-explore Arc-style sidebar.</p>
+                <h2>Workspace Essentials</h2>
+                <p>Focused navigation and clean split spaces out of the box.</p>
               </div>
 
-              <div className="setup-feature-grid">
-                <div className="setup-feature-card">
+              <div className="setup-row-list">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Floating Search on New Tab</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Press Ctrl+T or Ctrl+L for centered frosted Omnibox
-                    </div>
+                    <div className="setup-row-title">Floating Search on New Tab</div>
+                    <div className="setup-row-desc">Press Ctrl+T or Ctrl+L for the centered Omnibox</div>
                   </div>
                   <button
                     type="button"
@@ -225,16 +209,14 @@ export function WelcomeModal() {
                       })
                     }
                   >
-                    {s.newTabOpensOmnibox ? 'Enabled' : 'Disabled'}
+                    {s.newTabOpensOmnibox ? 'On' : 'Off'}
                   </button>
                 </div>
 
-                <div className="setup-feature-card">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Instant Split View Search</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Ctrl+Alt+N focuses inline Split Pane search &amp; autotype
-                    </div>
+                    <div className="setup-row-title">Instant Split View Search</div>
+                    <div className="setup-row-desc">Ctrl+Alt+N focuses inline Split Pane search</div>
                   </div>
                   <button
                     type="button"
@@ -246,39 +228,35 @@ export function WelcomeModal() {
                       })
                     }
                   >
-                    {s.splitOpensSearch ? 'Enabled' : 'Disabled'}
+                    {s.splitOpensSearch ? 'On' : 'Off'}
                   </button>
                 </div>
 
-                <div className="setup-feature-card">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Arc Sidebar Preset</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Compact icons-only pin dock + vertical Space spaces
-                    </div>
+                    <div className="setup-row-title">Compact Sidebar Preset</div>
+                    <div className="setup-row-desc">Icons-only pin dock and vertical space selector</div>
                   </div>
                   <button
                     type="button"
                     className="btn btn-sm"
                     onClick={() => postToHost({ type: 'apply_arc_preset' })}
                   >
-                    Apply Preset
+                    Apply
                   </button>
                 </div>
 
-                <div className="setup-feature-card">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Demo Workspace</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Populate 4-col Favorites, Read Later &amp; Road Trip folders
-                    </div>
+                    <div className="setup-row-title">Demo Workspace</div>
+                    <div className="setup-row-desc">Load sample Favorites, Read Later, and Groups</div>
                   </div>
                   <button
                     type="button"
                     className="btn btn-sm"
                     onClick={() => postToHost({ type: 'load_demo_workspace' })}
                   >
-                    <Sparkles size={12} /> Load Demo
+                    <Sparkles size={12} /> Load
                   </button>
                 </div>
               </div>
@@ -288,20 +266,15 @@ export function WelcomeModal() {
           {step === 2 && (
             <>
               <div className="setup-hero-head">
-                <div className="setup-kicker">
-                  <Shield size={12} /> Privacy Shield, Dusk &amp; AI
-                </div>
-                <h2>Protected &amp; Ready Out of the Box</h2>
-                <p>Built-in tracker defense, adaptive dark mode for bright pages, and private AI page analysis.</p>
+                <h2>Private by Default</h2>
+                <p>Built-in tracker defense, adaptive dusk contrast, and local AI.</p>
               </div>
 
-              <div className="setup-feature-grid">
-                <div className="setup-feature-card">
+              <div className="setup-row-list">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Brexzen Search Privacy Shield</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Blocks ad trackers, strips click tracking &amp; sends Sec-GPC: 1
-                    </div>
+                    <div className="setup-row-title">Privacy Shield</div>
+                    <div className="setup-row-desc">Blocks trackers, strips telemetry params &amp; sends GPC</div>
                   </div>
                   <button
                     type="button"
@@ -317,12 +290,10 @@ export function WelcomeModal() {
                   </button>
                 </div>
 
-                <div className="setup-feature-card">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Dusk Auto-Darkening</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Gently dims harsh white pages while preserving photos
-                    </div>
+                    <div className="setup-row-title">Dusk Auto-Darkening</div>
+                    <div className="setup-row-desc">Softly dims harsh light web pages</div>
                   </div>
                   <button
                     type="button"
@@ -334,16 +305,14 @@ export function WelcomeModal() {
                       })
                     }
                   >
-                    {s.darkenLightPages ? 'Enabled' : 'Disabled'}
+                    {s.darkenLightPages ? 'On' : 'Off'}
                   </button>
                 </div>
 
-                <div className="setup-feature-card">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Built-in AI Sidecar</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Offline analyzer ready now + DPAPI encrypted cloud API keys
-                    </div>
+                    <div className="setup-row-title">Built-in AI Sidecar</div>
+                    <div className="setup-row-desc">Offline summarizer + DPAPI encrypted API keys</div>
                   </div>
                   <button
                     type="button"
@@ -355,16 +324,14 @@ export function WelcomeModal() {
                       })
                     }
                   >
-                    {s.aiEnabled ? 'Ready' : 'Disabled'}
+                    {s.aiEnabled ? 'Ready' : 'Off'}
                   </button>
                 </div>
 
-                <div className="setup-feature-card">
+                <div className="setup-row-item">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Windows Default Browser</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Open links &amp; searches directly inside Brexzen Search
-                    </div>
+                    <div className="setup-row-title">Windows Default Browser</div>
+                    <div className="setup-row-desc">Open links and searches inside Brexzen Search</div>
                   </div>
                   <button
                     type="button"
@@ -382,14 +349,11 @@ export function WelcomeModal() {
             <div className="setup-id-split">
               <div className="setup-id-form">
                 <div>
-                  <div className="setup-kicker">
-                    <UserCheck size={12} /> Final Step · Your Browser Pass
-                  </div>
-                  <h2 style={{ fontSize: 22, fontWeight: 750, letterSpacing: '-0.02em' }}>
+                  <h2 style={{ fontSize: 21, fontWeight: 700, letterSpacing: '-0.025em' }}>
                     Create your Brexzen ID
                   </h2>
                   <p style={{ color: 'var(--text-secondary)', fontSize: 12.5, marginTop: 4 }}>
-                    Personalize your workspace card after setup — hover to tilt in 3D or flip to inspect your pass.
+                    Personalize your workspace card. Hover to tilt or click Flip ID to inspect the back.
                   </p>
                 </div>
 
@@ -504,11 +468,10 @@ export function WelcomeModal() {
           )}
         </div>
 
-        {/* Bottom Wizard Navigation */}
         <div className="setup-footer">
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm btn-ghost"
             disabled={step === 0}
             onClick={() => {
               setValidationMsg('');
@@ -519,7 +482,7 @@ export function WelcomeModal() {
           </button>
 
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            Step {step + 1} of {SETUP_STEPS.length}
+            {step + 1} / {SETUP_STEPS.length}
           </div>
 
           <div style={{ display: 'flex', gap: 8 }}>

@@ -1,10 +1,11 @@
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.45"
+#define MyAppVersion "1.0.46"
 #endif
 #define MyAppName "Brexzen Search"
 #define MyAppPublisher "Brexzen Search Contributors"
 #define MyAppExeName "BrexzenSearch.exe"
 #define MyAppProgId "BrexzenSearchHTML"
+#define MyAppSetupSubtitle "Fast, private browser for focus."
 
 [Setup]
 AppId={{8D6E4A29-9F1B-4C7A-B10E-2A7742B8F022}
@@ -37,18 +38,20 @@ OutputBaseFilename=BrexzenSearchSetup-{#MyAppVersion}-win-x64
 SetupIconFile=..\assets\icons\Search.ico
 UninstallDisplayIcon={app}\{#MyAppExeName},0
 DisableWelcomePage=no
-WizardImageFile=assets\wizard-light.bmp,assets\wizard-light-200.bmp
-WizardImageFileDynamicDark=assets\wizard-dark.bmp,assets\wizard-dark-200.bmp
-WizardSmallImageFile=assets\wizard-small.png,assets\wizard-small-200.png
-WizardSmallImageFileDynamicDark=assets\wizard-small.png,assets\wizard-small-200.png
+DisableDirPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+WizardImageFile=
+WizardSmallImageFile=
 WizardBackImageFile=assets\wizard-bg-light.png
 WizardBackImageFileDynamicDark=assets\wizard-bg-dark.png
-WizardBackColor=#F4F6FB
-WizardBackColorDynamicDark=#0B0E18
-WizardImageBackColor=#F4F6FB
-WizardImageBackColorDynamicDark=#0B0E18
-WizardBackImageOpacity=235
+WizardBackColor=#FFFFFF
+WizardBackColorDynamicDark=#101219
+WizardImageBackColor=#FFFFFF
+WizardImageBackColorDynamicDark=#101219
+WizardBackImageOpacity=255
 WizardImageStretch=yes
+WizardSizePercent=100
 Compression=lzma2/ultra64
 LZMAUseSeparateProcess=yes
 SolidCompression=yes
@@ -60,29 +63,28 @@ SignTool={#SignToolCmd}
 #endif
 
 [Messages]
-WelcomeLabel1=Welcome to Brexzen Search
-WelcomeLabel2=This wizard installs Brexzen Search {#MyAppVersion} — a fast, private, spatial Chromium browser built with Rust & React.%n%nClick Next to install your Glass Edition workspace.
-FinishedHeadingLabel=Brexzen Search is Ready
-FinishedLabelNoIcons=Brexzen Search {#MyAppVersion} has been installed on your computer.
-FinishedLabel=Brexzen Search {#MyAppVersion} has been installed cleanly. Launch now to mint your 3D Member ID Pass.
-BeveledLabel=Brexzen Search v{#MyAppVersion} · Glass Edition
+WelcomeLabel1=Brexzen Search
+WelcomeLabel2=Fast, private browser built for calm focus.
+FinishedHeadingLabel=You're all set!
+FinishedLabelNoIcons=Brexzen Search has been installed.
+FinishedLabel=Brexzen Search is ready to browse.
+BeveledLabel=
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-
-[Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Dirs]
 Name: "{app}"; Permissions: users-readexec
 
 [Files]
 Source: "..\publish\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "assets\wizard-logo-light.bmp"; Flags: dontcopy
+Source: "assets\wizard-logo-dark.bmp"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\{#MyAppProgId}"; ValueType: string; ValueName: ""; ValueData: "Brexzen Search Web Document"; Flags: uninsdeletekey
@@ -102,23 +104,10 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 
 [Run]
 Filename: "icacls.exe"; Parameters: """{app}"" /grant ""*S-1-15-2-1:(OI)(CI)(RX)"" /grant ""*S-1-15-2-2:(OI)(CI)(RX)"" /grant ""*S-1-5-32-545:(OI)(CI)(RX)"" /T /Q"; Flags: runhidden waituntilterminated
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Check: ShouldRelaunchAfterSilent; Flags: nowait runasoriginaluser
 
-[Code]
-procedure InitializeWizard();
-begin
-  WizardForm.Font.Name := 'Segoe UI';
-  WizardForm.WelcomeLabel1.Font.Name := 'Segoe UI';
-  WizardForm.WelcomeLabel1.Font.Size := 17;
-  WizardForm.WelcomeLabel1.Font.Style := [fsBold];
-  WizardForm.FinishedHeadingLabel.Font.Name := 'Segoe UI';
-  WizardForm.FinishedHeadingLabel.Font.Size := 17;
-  WizardForm.FinishedHeadingLabel.Font.Style := [fsBold];
-  WizardForm.PageNameLabel.Font.Name := 'Segoe UI';
-  WizardForm.PageNameLabel.Font.Size := 11;
-  WizardForm.PageNameLabel.Font.Style := [fsBold];
-end;
+#include "shared-setup-ui.iss"
 
 function ShouldRelaunchAfterSilent: Boolean;
 begin

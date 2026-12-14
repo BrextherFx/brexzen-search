@@ -64,9 +64,9 @@ try {
     New-Item -ItemType Directory -Force -Path $publishDir | Out-Null
 
     $runtimeItems = @(
-        'BrexSearch.exe',
-        'BrexSearch.dll',
-        'BrexSearch.exe.manifest',
+        'BrexzenSearch.exe',
+        'BrexzenSearch.dll',
+        'BrexzenSearch.exe.manifest',
         'chrome_100_percent.pak',
         'chrome_200_percent.pak',
         'chrome_elf.dll',
@@ -98,8 +98,8 @@ try {
     }
     Copy-Item (Join-Path $repoRoot 'README.md') (Join-Path $publishDir 'README.md') -Force
 
-    $exeOut = Join-Path $publishDir 'BrexSearch.exe'
-    $dllOut = Join-Path $publishDir 'BrexSearch.dll'
+    $exeOut = Join-Path $publishDir 'BrexzenSearch.exe'
+    $dllOut = Join-Path $publishDir 'BrexzenSearch.dll'
     $null = Invoke-CodeSign $exeOut
     $null = Invoke-CodeSign $dllOut
 
@@ -109,16 +109,16 @@ try {
     $iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
     if (-not (Test-Path $iscc)) { throw "Inno Setup ISCC.exe not found at $iscc" }
 
-    $setupOut = Join-Path $dist "BrexSearchSetup-$Version-win-x64.exe"
+    $setupOut = Join-Path $dist "BrexzenSearchSetup-$Version-win-x64.exe"
     for ($i = 0; $i -lt 5; $i++) {
         try { if (Test-Path $setupOut) { Remove-Item $setupOut -Force }; break }
         catch { Start-Sleep -Milliseconds 800 }
     }
-    & $iscc "/DMyAppVersion=$Version" (Join-Path $repoRoot 'installer\BrexSearchSetup.iss')
+    & $iscc "/DMyAppVersion=$Version" (Join-Path $repoRoot 'installer\BrexzenSearchSetup.iss')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $null = Invoke-CodeSign $setupOut
 
-    $zipOut = Join-Path $dist "BrexSearch-$Version-win-x64-portable.zip"
+    $zipOut = Join-Path $dist "BrexzenSearch-$Version-win-x64-portable.zip"
     if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
     Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipOut -CompressionLevel Optimal
 

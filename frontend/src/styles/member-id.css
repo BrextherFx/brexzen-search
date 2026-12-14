@@ -514,8 +514,7 @@
 }
 
 .home-screen.is-light-wallpaper .horizon-clean-mark {
-  background: #09090b;
-  color: #ffffff;
+  background: transparent;
 }
 
 .home-screen.is-light-wallpaper .home-tile-pill {

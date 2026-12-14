@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "BrexSearchAndroid"
+rootProject.name = "BrexzenSearchAndroid"
 include(":app")

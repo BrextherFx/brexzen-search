@@ -133,6 +133,9 @@ impl AppState {
             if reuse_active {
                 let id = g.active_tab_id.unwrap();
                 let priv_flag = if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == id) {
+                    if t.url != target_url {
+                        t.is_reader_mode = false;
+                    }
                     t.url = target_url.clone();
                     t.internal_page = InternalPageKind::from_url(&target_url);
                     if t.internal_page != InternalPageKind::None {
@@ -515,6 +518,7 @@ impl AppState {
                 t.split_id = None;
                 t.is_sleeping = true;
                 t.is_loading = false;
+                t.is_reader_mode = false;
                 t.load_error = None;
                 t.can_go_back = false;
                 t.can_go_forward = false;

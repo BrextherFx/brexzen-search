@@ -17,7 +17,7 @@ impl LiveFolderPoller {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(12))
-            .user_agent("BrexSearch/1.0")
+            .user_agent("BrexzenSearch/1.0")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self { http }

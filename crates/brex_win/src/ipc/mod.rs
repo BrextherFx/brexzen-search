@@ -7,7 +7,7 @@ use brex_data::stores::VaultStore;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -310,14 +310,19 @@ impl AgentPipeServer {
 
         loop {
             let mut line = String::new();
+            let mut limited = (&mut reader).take(65_537);
             tokio::select! {
                 _ = cancel_rx.changed() => {
                     if *cancel_rx.borrow() { break; }
                 }
-                res = reader.read_line(&mut line) => {
+                res = limited.read_line(&mut line) => {
                     match res {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
+                            if line.len() > 65_536 {
+                                let _ = Self::write_resp_generic(&mut write_half, None, false, None, Some("Request exceeds 64 KB limit.")).await;
+                                break;
+                            }
                             if line.trim().is_empty() { continue; }
                             if !Self::check_rate_limit(&mut rate_window) {
                                 let _ = Self::write_resp_generic(&mut write_half, None, false, None, Some("Rate limit exceeded (max 90 calls/min).")).await;
@@ -406,8 +411,8 @@ impl AgentPipeServer {
         match method {
             "hello" => {
                 let info = json!({
-                    "browser": "BrexSearch",
-                    "version": "1.0.36",
+                    "browser": "Brexzen Search",
+                    "version": env!("CARGO_PKG_VERSION"),
                     "client": identity.client_name,
                     "signed": identity.is_signed,
                     "canSeeOpenTabs": can_see_open_tabs,

@@ -10,7 +10,7 @@ import {
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
 import type { OmniboxResult } from '../../types/browser';
-import { HOME_THEME_PRESETS } from '../../utils/browser';
+import { appAssetUrl, HOME_THEME_PRESETS } from '../../utils/browser';
 
 const ENGINE_LABELS: Record<string, string> = {
   google: 'Google',
@@ -101,8 +101,12 @@ export function HomeScreen() {
     >
       {hasOrbital && <OrbitalWallpaper variant={effectiveThemeId} />}
       <div className="home-hero-horizon">
-        <div className="horizon-clean-mark" aria-label="BrexSearch">
-          B
+        <div className="horizon-clean-mark" aria-label="Brexzen Search">
+          <img
+            src={appAssetUrl('/icon.png')}
+            alt="Brexzen Search"
+            className="horizon-glass-logo"
+          />
         </div>
 
         <div className="home-composer-wrap">

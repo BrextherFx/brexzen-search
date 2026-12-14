@@ -59,7 +59,7 @@ const PHASE2_PLACEHOLDER_HTML: &str = r#"<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>BrexSearch Chromium Engine</title>
+  <title>Brexzen Search Chromium Engine</title>
   <style>
     body { margin: 0; font-family: Segoe UI, system-ui, sans-serif; background: #141720; color: #e2e8f0; display: grid; place-items: center; height: 100vh; }
     .card { padding: 28px 32px; border-radius: 16px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); max-width: 520px; }
@@ -69,7 +69,7 @@ const PHASE2_PLACEHOLDER_HTML: &str = r#"<!doctype html>
 </head>
 <body>
   <div class="card">
-    <h1>BrexSearch 2.0 &mdash; Chromium Embedded Framework</h1>
+    <h1>Brexzen Search &mdash; Chromium Embedded Framework</h1>
     <p>Custom <code>brex://app/</code> scheme active. Awaiting React shell mount.</p>
   </div>
 </body>

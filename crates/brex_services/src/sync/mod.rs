@@ -87,7 +87,7 @@ impl FolderSyncService {
         settings: &AppSettings,
     ) -> bool {
         if let Err(e) = fs::create_dir_all(sync_folder) {
-            self.last_error = Some(format!("BrexSearch can't write in that folder: {e}"));
+            self.last_error = Some(format!("Brexzen Search can't write in that folder: {e}"));
             return false;
         }
         let target = sync_folder.join(format!("search-sync-{}.json", self.device_id));
@@ -119,7 +119,7 @@ impl FolderSyncService {
                 true
             }
             Err(e) => {
-                self.last_error = Some(format!("BrexSearch can't write in that folder: {e}"));
+                self.last_error = Some(format!("Brexzen Search can't write in that folder: {e}"));
                 false
             }
         }

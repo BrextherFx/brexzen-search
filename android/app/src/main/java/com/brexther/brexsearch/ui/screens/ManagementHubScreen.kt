@@ -527,7 +527,7 @@ fun ManagementHubScreen(
                                                 },
                                             )
                                             val info = BiometricPrompt.PromptInfo.Builder()
-                                                .setTitle("Unlock BrexSearch Password Vault")
+                                                .setTitle("Unlock Brexzen Search Password Vault")
                                                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                                                 .build()
                                             prompt.authenticate(info)
@@ -773,17 +773,17 @@ fun ManagementHubScreen(
 
                         item {
                             SectionBlock("Workspace Backup & Version Info") {
-                                Text("BrexSearch Android v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Brexzen Search Android v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(
                                     onClick = {
                                         val dump = vm.exportWorkspaceJson()
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("BrexSearch Backup JSON", dump))
+                                        cm.setPrimaryClip(ClipData.newPlainText("Brexzen Search Backup JSON", dump))
                                         val share = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
                                             putExtra(Intent.EXTRA_TEXT, dump)
                                         }
-                                        context.startActivity(Intent.createChooser(share, "Export BrexSearch Workspace JSON"))
+                                        context.startActivity(Intent.createChooser(share, "Export Brexzen Search Workspace JSON"))
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {

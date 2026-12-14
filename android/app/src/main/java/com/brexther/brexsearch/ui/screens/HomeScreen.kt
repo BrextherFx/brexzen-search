@@ -251,23 +251,15 @@ fun HomeScreen(
 
             Spacer(Modifier.height(26.dp))
 
-            // Clean Minimal Brand Emblem (B mark)
-            Surface(
-                color = if (lightPaper) Color(0xFF111111) else Color(0xF0FFFFFF),
-                contentColor = if (lightPaper) Color.White else Color(0xFF111111),
-                shape = RoundedCornerShape(20.dp),
-                shadowElevation = 6.dp,
-                modifier = Modifier.size(56.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        "B",
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (lightPaper) Color.White else Color(0xFF111111),
-                    )
-                }
-            }
+            // Brexzen Search Frosted Glass Brand Emblem
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(
+                    id = com.brexther.brexsearch.R.drawable.brexzen_glass_logo,
+                ),
+                contentDescription = "Brexzen Search",
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.size(64.dp),
+            )
 
             Spacer(Modifier.height(18.dp))
 

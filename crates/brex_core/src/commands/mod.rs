@@ -34,7 +34,7 @@ pub const COMMANDS: &[BrowserCommand] = &[
     BrowserCommand { id: "app.passwords", title: "Passwords…", section: CommandSection::App, default_shortcut: "Ctrl+Shift+Y" },
     BrowserCommand { id: "about.notes", title: "What's New…", section: CommandSection::App, default_shortcut: "" },
     BrowserCommand { id: "about.feedback", title: "Send Feedback…", section: CommandSection::App, default_shortcut: "" },
-    BrowserCommand { id: "app.quit", title: "Quit BrexSearch", section: CommandSection::App, default_shortcut: "Ctrl+Q" },
+    BrowserCommand { id: "app.quit", title: "Quit Brexzen Search", section: CommandSection::App, default_shortcut: "Ctrl+Q" },
 
     // File
     BrowserCommand { id: "file.newTab", title: "New Tab", section: CommandSection::File, default_shortcut: "Ctrl+T" },

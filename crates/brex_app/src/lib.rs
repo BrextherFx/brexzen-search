@@ -1,3 +1,4 @@
+#![allow(non_snake_case)]
 #![recursion_limit = "512"]
 
 pub mod bridge;
@@ -234,6 +235,7 @@ pub extern "system" fn RunWinMain(
     let bridge_slot: Rc<RefCell<Option<Rc<RefCell<CefBrowserBridge>>>>> =
         Rc::new(RefCell::new(None));
     let pending_resize: Rc<RefCell<Option<(i32, i32, bool)>>> = Rc::new(RefCell::new(None));
+    let pending_restore: Rc<RefCell<Option<(i32, i32, bool)>>> = Rc::new(RefCell::new(None));
 
     let bridge_ev = Rc::clone(&bridge_slot);
     let rx_cmd_ev = Rc::clone(&rx_cmd_cell);
@@ -241,9 +243,11 @@ pub extern "system" fn RunWinMain(
     let app_ev = Arc::clone(&app);
     let pending_resize_wake = Rc::clone(&pending_resize);
     let pending_resize_res = Rc::clone(&pending_resize);
+    let pending_restore_wake = Rc::clone(&pending_restore);
+    let pending_restore_ev = Rc::clone(&pending_restore);
 
     let hwnd = create_main_window(
-        "BrexSearch",
+        "Brexzen Search",
         saved_rect,
         Arc::new(move |ev| match ev {
             WindowEvent::Resized {
@@ -256,6 +260,26 @@ pub extern "system" fn RunWinMain(
                         bm.resize_chrome(width, height, maximized);
                     } else {
                         *pending_resize_res.borrow_mut() = Some((width, height, maximized));
+                    }
+                }
+            }
+            WindowEvent::Minimized => {
+                if let Some(ref b) = *bridge_ev.borrow() {
+                    if let Ok(mut bm) = b.try_borrow_mut() {
+                        bm.on_minimized();
+                    }
+                }
+            }
+            WindowEvent::Restored {
+                width,
+                height,
+                maximized,
+            } => {
+                if let Some(ref b) = *bridge_ev.borrow() {
+                    if let Ok(mut bm) = b.try_borrow_mut() {
+                        bm.on_restored(width, height, maximized);
+                    } else {
+                        *pending_restore_ev.borrow_mut() = Some((width, height, maximized));
                     }
                 }
             }
@@ -294,7 +318,9 @@ pub extern "system" fn RunWinMain(
                         if deferred_sync {
                             bm.process_command(HostCommand::SyncChromeUi);
                         }
-                        if let Some((w, h_sz, max)) = pending_resize_wake.borrow_mut().take() {
+                        if let Some((w, h_sz, max)) = pending_restore_wake.borrow_mut().take() {
+                            bm.on_restored(w, h_sz, max);
+                        } else if let Some((w, h_sz, max)) = pending_resize_wake.borrow_mut().take() {
                             bm.resize_chrome(w, h_sz, max);
                         }
                         drop(bm);

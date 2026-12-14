@@ -195,6 +195,21 @@ impl AppState {
             }
             "view.reader" => {
                 if let Some(tid) = active_tab {
+                    let live_url = {
+                        let g = self.inner.read().unwrap();
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == tid)
+                            .map(|t| Self::is_live_web_url(&t.url))
+                            .unwrap_or(false)
+                    };
+                    if !live_url {
+                        self.inner.write().unwrap().transient_toast =
+                            Some("Open a web page or article to use Reader Mode.".to_string());
+                        self.emit(HostCommand::SyncChromeUi);
+                        return;
+                    }
                     let on = {
                         let mut g = self.inner.write().unwrap();
                         if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tid) {
@@ -205,9 +220,9 @@ impl AppState {
                         }
                     };
                     let js = if on {
-                        "(()=>{const a=window.__search?.extractArticle?.();if(a&&!document.getElementById('__search-reader-wrap')){const w=document.createElement('div');w.id='__search-reader-wrap';w.style.cssText='position:fixed;inset:0;z-index:2147483600;overflow:auto;background:#faf8f5;color:#1b1d22;padding:56px 24px 96px;font:18px/1.75 Georgia,serif;';const inner=document.createElement('article');inner.style.cssText='max-width:680px;margin:0 auto;';const h=document.createElement('h1');h.textContent=a.title||document.title;h.style.cssText='font-size:32px;line-height:1.2;margin-bottom:20px;';inner.appendChild(h);for(const line of (a.text||'').split(/\\n+/)){if(!line.trim())continue;const p=document.createElement('p');p.textContent=line;p.style.margin='0 0 16px';inner.appendChild(p);}w.appendChild(inner);document.body.appendChild(w);}})();"
+                        "(()=>{if(window.__search?.setReaderMode){window.__search.setReaderMode(true);return;}const c=document.querySelector('article,main,[role=main]')||document.body;const w=document.createElement('div');w.id='__brexzen-reader-wrap';w.style.cssText='position:fixed;inset:0;z-index:2147483600;overflow:auto;background:#f6efe2;color:#231f1a;padding:56px 24px 96px;font:19px/1.75 Georgia,serif;';const a=document.createElement('article');a.style.cssText='max-width:700px;margin:0 auto;';const h=document.createElement('h1');h.textContent=document.querySelector('h1')?.innerText?.trim()||document.title;a.appendChild(h);for(const line of (c?.innerText||'').split(/\\n+/)){if(!line.trim())continue;const p=document.createElement('p');p.textContent=line;a.appendChild(p);}w.appendChild(a);document.body.appendChild(w);})();"
                     } else {
-                        "document.getElementById('__search-reader-wrap')?.remove();"
+                        "(()=>{if(window.__search?.setReaderMode){window.__search.setReaderMode(false);}else{document.getElementById('__brexzen-reader-wrap')?.remove();}})();"
                     };
                     self.emit(HostCommand::ExecuteTabScript {
                         tab_id: tid,

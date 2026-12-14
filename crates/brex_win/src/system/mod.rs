@@ -10,8 +10,8 @@ use winreg::RegKey;
 pub struct ProtocolRegistrationService;
 
 impl ProtocolRegistrationService {
-    const APP_NAME: &'static str = "BrexSearch";
-    const PROG_ID_HTTP: &'static str = "BrexSearchHTML";
+    const APP_NAME: &'static str = "Brexzen Search";
+    const PROG_ID_HTTP: &'static str = "BrexzenSearchHTML";
 
     pub fn is_default_http_browser() -> bool {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
@@ -29,15 +29,15 @@ impl ProtocolRegistrationService {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
 
         let (prog_key, _) = hkcu.create_subkey(format!(r"Software\Classes\{}", Self::PROG_ID_HTTP))?;
-        prog_key.set_value("", &"BrexSearch Web Document")?;
+        prog_key.set_value("", &"Brexzen Search Web Document")?;
         let (icon_key, _) = prog_key.create_subkey("DefaultIcon")?;
         icon_key.set_value("", &format!("\"{exe_path}\",0"))?;
         let (cmd_key, _) = prog_key.create_subkey(r"shell\open\command")?;
         cmd_key.set_value("", &format!("\"{exe_path}\" \"%1\""))?;
 
-        let cap_path = r"Software\Clients\StartMenuInternet\BrexSearch\Capabilities";
+        let cap_path = r"Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities";
         let (caps, _) = hkcu.create_subkey(cap_path)?;
-        caps.set_value("ApplicationDescription", &"Fast, private Space-based native Rust browser")?;
+        caps.set_value("ApplicationDescription", &"Spatial, private browser powered by Rust, Chromium & React")?;
         caps.set_value("ApplicationIcon", &format!("\"{exe_path}\",0"))?;
         caps.set_value("ApplicationName", &Self::APP_NAME)?;
 

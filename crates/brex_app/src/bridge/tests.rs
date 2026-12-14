@@ -769,3 +769,134 @@ use super::*;
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn bughunter_group_lifecycle_and_utf8_hover_safety() {
+        let (app, dir) = temp_app();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        // Multi-byte UTF-8 hover link past 2048 bytes must never panic
+        let big_emoji_href = "https://example.com/".to_string() + &"🚀".repeat(700);
+        app.handle_page_webview_message(
+            &json!({ "type": "hover_link", "href": big_emoji_href }).to_string(),
+            Uuid::nil(),
+        );
+        assert!(app.inner.read().unwrap().hovered_link.chars().count() <= 2048);
+
+        // Pin a tab, then group it -> must unpin & assign clean auto-numbered "Group 1"
+        let tab_a = app.open_or_navigate_tab("https://example.org", true, false, false, None);
+        app.handle_webview_message(&json!({ "type": "pin_tab", "tabId": tab_a.to_string() }).to_string(), None);
+        app.handle_webview_message(
+            &json!({
+                "type": "create_group",
+                "name": "New Group",
+                "tabIds": [tab_a.to_string()]
+            })
+            .to_string(),
+            None,
+        );
+
+        let gid1 = {
+            let g = app.inner.read().unwrap();
+            let grp = g.snapshot.tab_groups.iter().find(|gr| gr.name == "Group 1").expect("Group 1 created");
+            let t = g.snapshot.tabs.iter().find(|t| t.id == tab_a).unwrap();
+            assert!(!t.is_pinned && !t.is_pin_row, "grouped tab must unpin cleanly");
+            assert_eq!(t.group_id, Some(grp.id));
+            grp.id
+        };
+
+        // Rename group + nested subgroup + delete parent group recursively
+        app.handle_webview_message(
+            &json!({ "type": "rename_group", "groupId": gid1.to_string(), "name": "Research" }).to_string(),
+            None,
+        );
+        assert_eq!(app.inner.read().unwrap().snapshot.tab_groups[0].name, "Research");
+
+        let tab_child = app.open_or_navigate_tab("https://rust-lang.org", true, false, false, None);
+        app.handle_webview_message(
+            &json!({
+                "type": "create_group",
+                "name": "",
+                "parentId": gid1.to_string(),
+                "tabIds": [tab_child.to_string()]
+            })
+            .to_string(),
+            None,
+        );
+
+        app.handle_webview_message(&json!({ "type": "delete_group", "groupId": gid1.to_string() }).to_string(), None);
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.snapshot.tab_groups.is_empty(), "parent and child groups removed recursively");
+            assert!(g.snapshot.tabs.iter().find(|t| t.id == tab_a).unwrap().group_id.is_none());
+            assert!(g.snapshot.tabs.iter().find(|t| t.id == tab_child).unwrap().group_id.is_none());
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn windows_reader_mode_toggles_live_pages_and_syncs_state() {
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        // On Home (non-web) tab -> triggers helpful toast instead of activating reader mode
+        app.execute_command("view.reader");
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(
+                g.transient_toast.as_deref(),
+                Some("Open a web page or article to use Reader Mode.")
+            );
+            let active = g
+                .active_tab_id
+                .and_then(|id| g.snapshot.tabs.iter().find(|t| t.id == id));
+            assert!(!active.map(|t| t.is_reader_mode).unwrap_or(true));
+        }
+
+        // On live web URL -> toggles is_reader_mode on, emits ExecuteTabScript(setReaderMode(true)), and accepts reader_state back
+        let tab_id = app.open_or_navigate_tab("https://example.com/article", true, false, false, None);
+        while rx.try_recv().is_ok() {}
+        app.execute_command("view.reader");
+        let mut saw_enable = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if let HostCommand::ExecuteTabScript { tab_id: tid, script } = cmd {
+                if tid == tab_id && script.contains("setReaderMode(true)") {
+                    saw_enable = true;
+                }
+            }
+        }
+        assert!(saw_enable, "view.reader must execute setReaderMode(true)");
+        assert!(
+            app.inner
+                .read()
+                .unwrap()
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .unwrap()
+                .is_reader_mode
+        );
+
+        // Exiting reader mode from in-page Escape/Exit posts reader_state(false)
+        app.handle_page_webview_message(
+            &json!({ "type": "reader_state", "active": false }).to_string(),
+            tab_id,
+        );
+        assert!(
+            !app.inner
+                .read()
+                .unwrap()
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .unwrap()
+                .is_reader_mode
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+

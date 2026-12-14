@@ -560,7 +560,7 @@ fun PillQuickActionsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (tab.isHome) "BrexSearch Actions" else tab.title.ifBlank { UrlClassifier.extractHost(tab.url) },
+                        text = if (tab.isHome) "Brexzen Search Actions" else tab.title.ifBlank { UrlClassifier.extractHost(tab.url) },
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp,
                         maxLines = 1,
@@ -692,7 +692,7 @@ fun AppUpdateSheet(
 
             when (updateState) {
                 is UpdateState.Idle -> {
-                    Text("Check GitHub Releases (BrextherFx/brexsearch) for the latest verified Android build.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Check GitHub Releases (BrextherFx/brexzen-search) for the latest verified Android build.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
                         Text("Check for Updates")
                     }
@@ -712,7 +712,7 @@ fun AppUpdateSheet(
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF22C55E))
-                            Text("BrexSearch v${updateState.currentVersion} is up to date.", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text("Brexzen Search v${updateState.currentVersion} is up to date.", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         }
                     }
                     OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
@@ -817,7 +817,7 @@ fun ShieldInspectorSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.Shield, null, tint = Color(0xFF22C55E), modifier = Modifier.size(26.dp))
                     Column {
-                        Text("BrexSearch Shield", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        Text("Brexzen Search Shield", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                         Text(
                             if (activeHost.isBlank()) "Active on all tabs" else "Protecting $activeHost",
                             fontSize = 12.sp,
@@ -960,7 +960,7 @@ fun AiAssistantSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                     Column {
-                        Text("BrexSearch AI Assistant", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                        Text("Brexzen Search AI Assistant", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         Text("Engine: ${provider.label}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

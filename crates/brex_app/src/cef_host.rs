@@ -18,14 +18,14 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetParent, IsWindow, IsZoomed, SetForegroundWindow, ShowWindow, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    DestroyWindow, GetParent, IsIconic, IsWindow, IsZoomed, SetForegroundWindow, ShowWindow,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
 };
 
 use crate::bridge::{AppState, HostCommand, WindowCmd};
 use crate::ui::{resolve_frontend_asset, SEARCH_ICON_PNG};
 use crate::win32::{
-    apply_dwm_appearance, drag_move_window, drag_resize_window, get_client_size,
+    apply_dwm_appearance, drag_move_window, drag_resize_window, force_redraw_tree, get_client_size,
     get_window_rect_tuple, toggle_fullscreen,
 };
 
@@ -199,6 +199,24 @@ impl CefBrowserBridge {
         if max_changed {
             self.app.emit(HostCommand::SyncChromeUi);
         }
+        pump_cef_work();
+    }
+
+    pub fn on_minimized(&mut self) {
+        self.cef_host.set_minimized(true);
+    }
+
+    pub fn on_restored(&mut self, width: i32, height: i32, maximized: bool) {
+        let (look, glass, style) = {
+            let mut g = self.app.inner.write().unwrap();
+            g.is_maximized = maximized;
+            (g.settings.look, g.settings.glass_enabled, g.settings.glass_style)
+        };
+        apply_dwm_appearance(self.hwnd_main, look, glass, style);
+        self.cef_host.restore_from_minimize(width, height);
+        force_redraw_tree(self.hwnd_main);
+        self.app.emit_layout_sync();
+        self.app.emit(HostCommand::SyncChromeUi);
         pump_cef_work();
     }
 
@@ -413,7 +431,11 @@ impl CefBrowserBridge {
             }
             HostCommand::ToggleGlobalLauncher => {
                 unsafe {
-                    let _ = ShowWindow(self.hwnd_main, SW_SHOW);
+                    if IsIconic(self.hwnd_main).as_bool() {
+                        let _ = ShowWindow(self.hwnd_main, SW_RESTORE);
+                    } else {
+                        let _ = ShowWindow(self.hwnd_main, SW_SHOW);
+                    }
                     let _ = SetForegroundWindow(self.hwnd_main);
                 }
                 self.cef_host.execute_command(EngineCommand::PushShellState {
@@ -461,7 +483,11 @@ impl CefBrowserBridge {
                     let _ = DestroyWindow(self.hwnd_main);
                 },
                 WindowCmd::ActivateMain => unsafe {
-                    let _ = ShowWindow(self.hwnd_main, SW_SHOW);
+                    if IsIconic(self.hwnd_main).as_bool() {
+                        let _ = ShowWindow(self.hwnd_main, SW_RESTORE);
+                    } else {
+                        let _ = ShowWindow(self.hwnd_main, SW_SHOW);
+                    }
                     let _ = SetForegroundWindow(self.hwnd_main);
                 },
             },
@@ -663,6 +689,9 @@ impl CefBrowserBridge {
                     t.is_loading = true;
                     t.load_error = None;
                     if !url.is_empty() {
+                        if t.url != url {
+                            t.is_reader_mode = false;
+                        }
                         t.url = url;
                     }
                 }
@@ -680,6 +709,9 @@ impl CefBrowserBridge {
                     .find(|t| t.id == tab_id)
                 {
                     if !url.is_empty() && !url.starts_with("about:") {
+                        if t.url != url {
+                            t.is_reader_mode = false;
+                        }
                         t.url = url;
                     }
                 }
@@ -984,7 +1016,7 @@ impl CefBrowserBridge {
                                 .map(std::path::PathBuf::from)
                                 .unwrap_or_else(|_| std::env::temp_dir())
                                 .join("Pictures")
-                                .join("BrexSearch");
+                                .join("Brexzen Search");
                             let _ = std::fs::create_dir_all(&pics_dir);
                             let fname = format!(
                                 "Capture_{}.jpg",
@@ -1112,6 +1144,8 @@ impl CefBrowserBridge {
             (true, false, false, 0x09) => self.app.execute_command("tabs.recent"),
             (true, false, false, 0x22) => self.app.execute_command("tabs.next"),
             (true, false, false, 0x21) => self.app.execute_command("tabs.previous"),
+            (true, true, false, 0x45) => self.app.execute_command("view.reader"),
+            (true, false, true, 0x52) => self.app.execute_command("view.reader"),
             (true, true, false, 0x44) => self.app.execute_command("view.dusk"),
             (true, true, false, 0x41) => self.app.execute_command("view.ask"),
             (true, true, false, 0x50) => self.app.execute_command("view.float"),

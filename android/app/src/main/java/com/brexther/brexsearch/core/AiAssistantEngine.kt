@@ -31,7 +31,7 @@ object AiAssistantEngine {
         if (text.isBlank()) {
             return AiReplyResult(
                 content = buildString {
-                    appendLine("Offline BrexSearch Analyzer — $cleanTitle")
+                    appendLine("Offline Brexzen Search Analyzer — $cleanTitle")
                     appendLine()
                     if (pageUrl.startsWith("brex://home")) {
                         appendLine("You're on the Home workspace. Open any website first to summarize articles, extract takeaways, or run a cloud model like Gemini / OpenAI / Claude.")
@@ -76,7 +76,7 @@ object AiAssistantEngine {
                 }
             }
             appendLine()
-            append("(Running locally with BrexSearch Offline Analyzer)")
+            append("(Running locally with Brexzen Search Offline Analyzer)")
         }
 
         return AiReplyResult(content = summary, providerLabel = "Local Offline Analyzer")

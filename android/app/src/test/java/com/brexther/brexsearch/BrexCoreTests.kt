@@ -168,5 +168,10 @@ class BrexCoreTests {
             "BrexSearch-Android-1.0.41.apk",
         )
         assertEquals(sha, parsedSha)
+
+        assertTrue(AppUpdateManager.isTrustedDownloadUrl("https://github.com/BrextherFx/brexzen-search/releases/download/v1.0.43/BrexzenSearch-Android-1.0.43.apk"))
+        assertTrue(AppUpdateManager.isTrustedDownloadUrl("https://release-assets.githubusercontent.com/app.apk"))
+        assertFalse(AppUpdateManager.isTrustedDownloadUrl("http://github.com/BrextherFx/brexzen-search/app.apk"))
+        assertFalse(AppUpdateManager.isTrustedDownloadUrl("https://evil.example/fake.apk"))
     }
 }

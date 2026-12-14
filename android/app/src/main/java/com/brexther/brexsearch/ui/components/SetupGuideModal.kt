@@ -134,8 +134,8 @@ fun SetupGuideOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
-                            Text("BrexSearch Android", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
-                            Text("Setup Guide · v1.0.42", fontSize = 11.5.sp, color = Color(0xFFA1A1AA))
+                            Text("Brexzen Search Android", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
+                            Text("Setup Guide · v1.0.43", fontSize = 11.5.sp, color = Color(0xFFA1A1AA))
                         }
                         TextButton(onClick = onSkip) {
                             Text("Skip Setup", color = Color(0xFF93C5FD))
@@ -319,7 +319,7 @@ fun SetupGuideOverlay(
                             StepHeader(
                                 icon = { Icon(Icons.Rounded.Shield, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp)) },
                                 kicker = "Built-in Ad Blocker, Privacy & AI",
-                                title = "BrexSearch Shield & Assistants",
+                                title = "Brexzen Shield & Assistants",
                                 subtitle = "Configure real-time ad & tracker blocking, YouTube guard, Dusk darkener, and AI sidecar.",
                             )
 
@@ -352,7 +352,7 @@ fun SetupGuideOverlay(
                                 onCheckedChange = onToggleDusk,
                             )
                             SetupToggleRow(
-                                title = "BrexSearch AI Sidecar",
+                                title = "Brexzen AI Sidecar",
                                 subtitle = "Instant offline page summarizer + Keystore-encrypted cloud AI",
                                 checked = settings.aiEnabled,
                                 onCheckedChange = onToggleAi,
@@ -363,7 +363,7 @@ fun SetupGuideOverlay(
                             StepHeader(
                                 icon = { Icon(Icons.Rounded.Badge, null, tint = Color(0xFFFDE047), modifier = Modifier.size(16.dp)) },
                                 kicker = "Final Step · Mint Your Personal Pass",
-                                title = "Create Your BrexSearch ID Card",
+                                title = "Create Your Brexzen ID Card",
                                 subtitle = "Enter your First Name, Age, and Role to generate your interactive brushed-metal HoloSpot Member ID right after setup.",
                             )
 
@@ -578,7 +578,7 @@ fun MintedIdCelebrationOverlay(
                 ) {
                     Icon(Icons.Rounded.Check, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Enter BrexSearch Browser", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Enter Brexzen Search", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

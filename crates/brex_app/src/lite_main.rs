@@ -1,5 +1,5 @@
-//! BrexSearch Lite executable entrypoint (uses system Microsoft Edge WebView2
-//! instead of bundling Chromium/CEF — ~4 MB portable executable).
+//! Brexzen Search Lite executable entrypoint (uses system Microsoft Edge WebView2
+//! instead of bundling Chromium/CEF — ~5 MB portable executable).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use BrexSearch::bridge::{AppState, HostCommand, WindowCmd};
-use BrexSearch::webview_lite::WebViewHost;
-use BrexSearch::win32::{
+use BrexzenSearch::bridge::{AppState, HostCommand, WindowCmd};
+use BrexzenSearch::webview_lite::WebViewHost;
+use BrexzenSearch::win32::{
     apply_dwm_appearance, create_main_window, drag_move_window, drag_resize_window,
     enable_per_monitor_v2_dpi, get_client_size, get_window_rect_tuple, is_window_zoomed,
     run_message_loop, wake_window, WindowEvent,
@@ -87,15 +87,18 @@ fn main() {
     let cmd_rx = Rc::new(RefCell::new(cmd_rx));
     let host_slot: Rc<RefCell<Option<Rc<RefCell<WebViewHost>>>>> = Rc::new(RefCell::new(None));
     let pending_resize: Rc<RefCell<Option<(i32, i32, bool)>>> = Rc::new(RefCell::new(None));
+    let pending_restore: Rc<RefCell<Option<(i32, i32, bool)>>> = Rc::new(RefCell::new(None));
 
     let app_ev = Arc::clone(&app);
     let rx_ev = Rc::clone(&cmd_rx);
     let host_ev = Rc::clone(&host_slot);
     let pending_resize_wake = Rc::clone(&pending_resize);
     let pending_resize_res = Rc::clone(&pending_resize);
+    let pending_restore_wake = Rc::clone(&pending_restore);
+    let pending_restore_ev = Rc::clone(&pending_restore);
 
     let hwnd = create_main_window(
-        "BrexSearch Lite",
+        "Brexzen Search Lite",
         saved_rect,
         Arc::new(move |ev| match ev {
             WindowEvent::Resized {
@@ -108,6 +111,26 @@ fn main() {
                         hm.resize_chrome(width, height, maximized);
                     } else {
                         *pending_resize_res.borrow_mut() = Some((width, height, maximized));
+                    }
+                }
+            }
+            WindowEvent::Minimized => {
+                if let Some(ref h) = *host_ev.borrow() {
+                    if let Ok(mut hm) = h.try_borrow_mut() {
+                        hm.on_minimized();
+                    }
+                }
+            }
+            WindowEvent::Restored {
+                width,
+                height,
+                maximized,
+            } => {
+                if let Some(ref h) = *host_ev.borrow() {
+                    if let Ok(mut hm) = h.try_borrow_mut() {
+                        hm.on_restored(width, height, maximized);
+                    } else {
+                        *pending_restore_ev.borrow_mut() = Some((width, height, maximized));
                     }
                 }
             }
@@ -141,7 +164,9 @@ fn main() {
                         if deferred_sync {
                             hm.process_command(HostCommand::SyncChromeUi);
                         }
-                        if let Some((w, h_sz, max)) = pending_resize_wake.borrow_mut().take() {
+                        if let Some((w, h_sz, max)) = pending_restore_wake.borrow_mut().take() {
+                            hm.on_restored(w, h_sz, max);
+                        } else if let Some((w, h_sz, max)) = pending_resize_wake.borrow_mut().take() {
                             hm.resize_chrome(w, h_sz, max);
                         }
                         drop(hm);

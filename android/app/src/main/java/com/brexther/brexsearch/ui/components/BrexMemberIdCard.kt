@@ -561,7 +561,7 @@ fun BrexMemberIdCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                if (preview) "DRAFT · V1.0.42" else "BREXSEARCH v1.0.42",
+                                if (preview) "DRAFT · V1.0.43" else "BREXZEN v1.0.43",
                                 fontSize = 8.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -872,18 +872,18 @@ private fun shareMemberCardBitmap(
 
         c.restore()
 
-        val outFile = File(context.cacheDir, "brexsearch_id_pass.png")
+        val outFile = File(context.cacheDir, "brexzen_search_id_pass.png")
         FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, "My BrexSearch Member ID — $cleanName ($subtitle)")
+            putExtra(Intent.EXTRA_TEXT, "My Brexzen Search Member ID — $cleanName ($subtitle)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(
-            Intent.createChooser(shareIntent, "Share BrexSearch Member ID")
+            Intent.createChooser(shareIntent, "Share Brexzen Search Member ID")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }

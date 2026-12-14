@@ -69,8 +69,8 @@ fn main() {
     let has_cef_engine = env::var_os("CARGO_FEATURE_CEF_ENGINE").is_some();
     let has_lite_webview2 = env::var_os("CARGO_FEATURE_LITE_WEBVIEW2").is_some();
 
-    // 1. Compile Search.ico + VERSIONINFO into BrexSearch.dll (CEF) and BrexSearchLite.exe (Lite)
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.42".to_string());
+    // 1. Compile Search.ico + VERSIONINFO into BrexzenSearch.dll (CEF) and BrexzenSearchLite.exe (Lite)
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.43".to_string());
     let parts: Vec<u16> = version
         .split('.')
         .filter_map(|s| s.parse().ok())
@@ -79,14 +79,13 @@ fn main() {
         .collect();
     let v_commas = format!("{},{},{},{}", parts[0], parts[1], parts[2], parts[3]);
     let orig_name = if has_lite_webview2 && !has_cef_engine {
-        "BrexSearchLite.exe"
+        "BrexzenSearchLite.exe"
     } else {
-        "BrexSearch.dll"
+        "BrexzenSearch.dll"
     };
 
     let rc_content = format!(
-        r#"#include <winres.h>
-1 ICON "{ico}"
+        r#"1 ICON "{ico}"
 1 VERSIONINFO
  FILEVERSION {v_commas}
  PRODUCTVERSION {v_commas}
@@ -100,12 +99,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "BrexSearch Contributors"
-            VALUE "FileDescription", "BrexSearch Browser"
+            VALUE "CompanyName", "Brexzen Search Contributors"
+            VALUE "FileDescription", "Brexzen Search Browser"
             VALUE "FileVersion", "{version}"
-            VALUE "InternalName", "BrexSearch"
+            VALUE "InternalName", "BrexzenSearch"
             VALUE "OriginalFilename", "{orig_name}"
-            VALUE "ProductName", "BrexSearch"
+            VALUE "ProductName", "Brexzen Search"
             VALUE "ProductVersion", "{version}"
         END
     END
@@ -125,21 +124,28 @@ END
             .args(["/nologo", "/fo"])
             .arg(&res_path)
             .arg(&rc_path)
-            .status();
-        if matches!(status, Ok(st) if st.success()) && res_path.is_file() {
-            if has_cef_engine {
-                println!("cargo::rustc-link-arg-cdylib={}", res_path.display());
-            }
-            if has_lite_webview2 {
-                println!(
-                    "cargo::rustc-link-arg-bin=BrexSearchLite={}",
-                    res_path.display()
-                );
-            }
+            .status()
+            .expect("failed to run rc.exe");
+        assert!(
+            status.success() && res_path.is_file(),
+            "rc.exe failed compiling brex_app.rc (exit={:?})",
+            status.code()
+        );
+        if has_cef_engine {
+            println!("cargo::rustc-link-arg-cdylib={}", res_path.display());
         }
+        if has_lite_webview2 {
+            println!(
+                "cargo::rustc-link-arg-bin=BrexzenSearchLite={}",
+                res_path.display()
+            );
+        }
+    } else {
+        panic!("Windows SDK rc.exe not found; cannot embed icon and version resources");
     }
 
-    // 2. Stage Chromium's sandbox bootstrap executable + runtime beside BrexSearch.dll ONLY when `cef-engine` is enabled.
+    // 2. Stage Chromium's sandbox bootstrap executable + runtime beside BrexzenSearch.dll ONLY when `cef-engine` is enabled.
+    //    Embed Search.ico directly into BrexzenSearch.exe so shortcuts, Explorer, and Taskbar use the Liquid Glass logo.
     //    Stage only requested locales (default: en-US.pak) instead of all 220 locale packs (~50 MB saved).
     if has_cef_engine {
         if let Some(target_dir) = find_profile_dir(&out_dir) {
@@ -147,8 +153,15 @@ END
                 .map(PathBuf::from)
                 .map(|p| if p.is_absolute() { p } else { repo_root.join(p) })
                 .unwrap_or_else(|_| repo_root.join("third_party").join("cef"));
-            copy_if_needed(&cef_dir.join("bootstrap.exe"), &target_dir.join("BrexSearch.exe"));
-            copy_if_needed(&app_manifest, &target_dir.join("BrexSearch.exe.manifest"));
+            let exe_dst = target_dir.join("BrexzenSearch.exe");
+            let bootstrap_src = cef_dir.join("bootstrap.exe");
+            if bootstrap_src.is_file() {
+                fs::copy(&bootstrap_src, &exe_dst).expect("copy bootstrap.exe -> BrexzenSearch.exe");
+                if ico_path.is_file() {
+                    embed_ico_into_exe(&exe_dst, &ico_path);
+                }
+            }
+            copy_if_needed(&app_manifest, &target_dir.join("BrexzenSearch.exe.manifest"));
             for file in [
                 "chrome_100_percent.pak",
                 "chrome_200_percent.pak",
@@ -184,6 +197,100 @@ END
     );
     let _ = fs::write(out_dir.join("frontend_assets.rs"), gen_rs);
 }
+
+#[cfg(windows)]
+fn embed_ico_into_exe(exe_path: &Path, ico_path: &Path) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    type HANDLE = *mut core::ffi::c_void;
+    type BOOL = i32;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn BeginUpdateResourceW(pFileName: *const u16, bDeleteExistingResources: BOOL) -> HANDLE;
+        fn UpdateResourceW(
+            hUpdate: HANDLE,
+            lpType: *const u16,
+            lpName: *const u16,
+            wLanguage: u16,
+            lpData: *const u8,
+            cb: u32,
+        ) -> BOOL;
+        fn EndUpdateResourceW(hUpdate: HANDLE, fDiscard: BOOL) -> BOOL;
+    }
+
+    const RT_ICON: *const u16 = 3usize as *const u16;
+    const RT_GROUP_ICON: *const u16 = 14usize as *const u16;
+    const ID_APP_GROUP: *const u16 = 1usize as *const u16;
+    const ID_GENERIC_CEF: *const u16 = 32512usize as *const u16;
+    const LANG_EN_US: u16 = 0x0409;
+
+    let ico = fs::read(ico_path).expect("read Search.ico");
+    assert!(ico.len() >= 6, "invalid ICO header");
+    let id_type = u16::from_le_bytes([ico[2], ico[3]]);
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    assert!(id_type == 1 && count > 0, "expected valid ICO resource");
+    assert!(ico.len() >= 6 + count * 16, "truncated ICO directory");
+
+    let mut wide: Vec<u16> = OsStr::new(exe_path).encode_wide().collect();
+    wide.push(0);
+
+    unsafe {
+        let h = BeginUpdateResourceW(wide.as_ptr(), 0);
+        assert!(!h.is_null(), "BeginUpdateResourceW failed for {}", exe_path.display());
+
+        // Remove CEF bootstrap's generic #32512 icon group and any leftover RT_ICON slots
+        let _ = UpdateResourceW(h, RT_GROUP_ICON, ID_GENERIC_CEF, LANG_EN_US, ptr::null(), 0);
+        if count < 8 {
+            for extra in (count + 1)..=8 {
+                let _ = UpdateResourceW(h, RT_ICON, extra as *const u16, LANG_EN_US, ptr::null(), 0);
+            }
+        }
+
+        let mut grp = Vec::with_capacity(6 + count * 14);
+        grp.extend_from_slice(&ico[0..6]);
+
+        for i in 0..count {
+            let off = 6 + i * 16;
+            let entry = &ico[off..off + 16];
+            let bytes_in_res = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+            let img_offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+            assert!(img_offset + bytes_in_res <= ico.len(), "truncated ICO frame {i}");
+            let frame = &ico[img_offset..img_offset + bytes_in_res];
+            let icon_id = (i + 1) as u16;
+            let ok = UpdateResourceW(
+                h,
+                RT_ICON,
+                icon_id as usize as *const u16,
+                LANG_EN_US,
+                frame.as_ptr(),
+                frame.len() as u32,
+            );
+            assert!(ok != 0, "UpdateResourceW failed for RT_ICON #{icon_id}");
+
+            grp.extend_from_slice(&entry[0..12]);
+            grp.extend_from_slice(&icon_id.to_le_bytes());
+        }
+
+        let ok = UpdateResourceW(
+            h,
+            RT_GROUP_ICON,
+            ID_APP_GROUP,
+            LANG_EN_US,
+            grp.as_ptr(),
+            grp.len() as u32,
+        );
+        assert!(ok != 0, "UpdateResourceW failed for RT_GROUP_ICON #1");
+
+        let ok = EndUpdateResourceW(h, 0);
+        assert!(ok != 0, "EndUpdateResourceW failed for {}", exe_path.display());
+    }
+}
+
+#[cfg(not(windows))]
+fn embed_ico_into_exe(_exe_path: &Path, _ico_path: &Path) {}
 
 fn collect_dist_assets(base: &Path, dir: &Path, out: &mut String) {
     let Ok(read) = fs::read_dir(dir) else {

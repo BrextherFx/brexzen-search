@@ -13,7 +13,7 @@ import {
 import { BrexMemberIdCard } from '../../components/BrexMemberIdCard';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
-import { OFFICIAL_SWATCH_FALLBACK } from '../../utils/browser';
+import { appAssetUrl, OFFICIAL_SWATCH_FALLBACK } from '../../utils/browser';
 
 const SETUP_STEPS = [
   { key: 'look', label: '1. Look' },
@@ -57,7 +57,7 @@ export function WelcomeModal() {
     const trimmedRole = role.trim();
 
     if (validateId && (!trimmedName || !trimmedAge || !trimmedRole)) {
-      setValidationMsg('Enter your First Name, Age, and Role to mint your BrexSearch Member ID.');
+      setValidationMsg('Enter your First Name, Age, and Role to mint your Brexzen Search Member ID.');
       return;
     }
 
@@ -83,9 +83,9 @@ export function WelcomeModal() {
         {/* Arc-inspired Top Ribbon */}
         <div className="setup-topbar">
           <div className="setup-brand">
-            <img src="brex://app/icon.png" alt="" style={{ width: 22, height: 22, borderRadius: 6 }} />
+            <img src={appAssetUrl('/icon.png')} alt="" style={{ width: 22, height: 22, borderRadius: 6 }} />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.1 }}>BrexSearch</div>
+              <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.1 }}>Brexzen Search</div>
               <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Chromium Setup</div>
             </div>
           </div>
@@ -124,7 +124,7 @@ export function WelcomeModal() {
                 <div className="setup-kicker">
                   <Sparkles size={12} /> Welcome to your calmer browser
                 </div>
-                <h2>Meet BrexSearch</h2>
+                <h2>Meet Brexzen Search</h2>
                 <p>
                   Native Chromium speed inside a translucent Rust glass shell. Pick the vibe for your workspace.
                 </p>
@@ -298,7 +298,7 @@ export function WelcomeModal() {
               <div className="setup-feature-grid">
                 <div className="setup-feature-card">
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>BrexSearch Privacy Shield</div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>Brexzen Search Privacy Shield</div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                       Blocks ad trackers, strips click tracking &amp; sends Sec-GPC: 1
                     </div>
@@ -363,7 +363,7 @@ export function WelcomeModal() {
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Windows Default Browser</div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Open links &amp; searches directly inside BrexSearch
+                      Open links &amp; searches directly inside Brexzen Search
                     </div>
                   </div>
                   <button
@@ -386,7 +386,7 @@ export function WelcomeModal() {
                     <UserCheck size={12} /> Final Step · Your Browser Pass
                   </div>
                   <h2 style={{ fontSize: 22, fontWeight: 750, letterSpacing: '-0.02em' }}>
-                    Create your BrexSearch ID
+                    Create your Brexzen ID
                   </h2>
                   <p style={{ color: 'var(--text-secondary)', fontSize: 12.5, marginTop: 4 }}>
                     Personalize your workspace card after setup — hover to tilt in 3D or flip to inspect your pass.

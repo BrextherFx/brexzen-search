@@ -16,12 +16,13 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF,
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RedrawWindow, SetWindowRgn,
+    RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RGN_DIFF,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetClientRect, GetWindowRect, IsWindow, SetWindowPos, ShowWindow, HWND_BOTTOM,
-    HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA,
+    HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNA,
 };
 
 use crate::app::{BREX_SCHEME, BREX_SHELL_HOST};
@@ -284,6 +285,71 @@ impl ChromiumHost {
         }
     }
 
+    pub fn set_minimized(&mut self, minimized: bool) {
+        if minimized {
+            self.last_shell_size = None;
+            if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+                if let Some(h) = shell.host() {
+                    h.was_hidden(1);
+                }
+            }
+            for &role in &self.visible_roles {
+                if let Some(b) = self.browser_for(role) {
+                    if let Some(h) = b.host() {
+                        h.was_hidden(1);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn restore_from_minimize(&mut self, width: i32, height: i32) {
+        let w = width.max(1);
+        let h = height.max(1);
+        self.last_shell_size = None;
+        self.last_pane_rect.clear();
+        self.visible_roles.clear();
+        self.hidden_roles.clear();
+
+        if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+            if let Some(hwnd) = Self::child_hwnd(&shell) {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_BOTTOM),
+                        0,
+                        0,
+                        (w - 1).max(1),
+                        h,
+                        SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                    );
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_BOTTOM),
+                        0,
+                        0,
+                        w,
+                        h,
+                        SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                    );
+                    let _ = RedrawWindow(
+                        Some(hwnd),
+                        None,
+                        None,
+                        RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                    );
+                }
+                self.last_shell_size = Some((w, h));
+            }
+            if let Some(h_host) = shell.host() {
+                h_host.was_hidden(0);
+                h_host.notify_move_or_resize_started();
+                h_host.was_resized();
+            }
+        }
+    }
+
     pub fn execute_command(&mut self, cmd: EngineCommand) {
         match cmd {
             EngineCommand::InitializeShell { shell_url } => {
@@ -514,7 +580,7 @@ impl ChromiumHost {
                         let parent_handle: cef::sys::cef_window_handle_t =
                             unsafe { std::mem::transmute(self.hwnd_main.0) };
                         let mut wi =
-                            WindowInfo::default().set_as_popup(parent_handle, "BrexSearch DevTools");
+                            WindowInfo::default().set_as_popup(parent_handle, "Brexzen Search DevTools");
                         wi.bounds = Rect {
                             x: dx,
                             y: dy,

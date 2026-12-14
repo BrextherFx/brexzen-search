@@ -35,10 +35,13 @@ impl AppState {
         let msg_type = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
         match msg_type {
             "hover_link" => {
-                let mut href = msg.get("href").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                if href.len() > 2048 {
-                    href.truncate(2048);
-                }
+                let href: String = msg
+                    .get("href")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(2048)
+                    .collect();
                 let changed = {
                     let mut g = self.inner.write().unwrap();
                     if g.hovered_link != href {
@@ -145,6 +148,15 @@ impl AppState {
                 let mut g = self.inner.write().unwrap();
                 if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == source_tab_id) {
                     t.is_playing_audio = playing;
+                }
+                drop(g);
+                self.emit(HostCommand::SyncChromeUi);
+            }
+            "reader_state" => {
+                let active = msg.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut g = self.inner.write().unwrap();
+                if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == source_tab_id) {
+                    t.is_reader_mode = active;
                 }
                 drop(g);
                 self.emit(HostCommand::SyncChromeUi);
@@ -1037,7 +1049,7 @@ impl AppState {
                 }
             }
             "create_group" => {
-                let name = msg.get("name").and_then(|v| v.as_str()).unwrap_or("Group");
+                let raw_name = msg.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
                 let colour = msg.get("colourHex").and_then(|v| v.as_str()).unwrap_or("#6366F1");
                 let parent_id = msg.get("parentId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
                 let tab_ids: Vec<Uuid> = msg
@@ -1050,7 +1062,22 @@ impl AppState {
                     })
                     .unwrap_or_default();
                 let mut g = self.inner.write().unwrap();
-                let mut grp = TabGroup::new(name);
+                let resolved_name = if raw_name.is_empty() || raw_name.eq_ignore_ascii_case("New Group") {
+                    let mut n = 1usize;
+                    loop {
+                        let cand = format!("Group {n}");
+                        if !g.snapshot.tab_groups.iter().any(|gr| {
+                            gr.space_id == Some(g.active_space_id)
+                                && gr.name.eq_ignore_ascii_case(&cand)
+                        }) {
+                            break cand;
+                        }
+                        n += 1;
+                    }
+                } else {
+                    raw_name.to_string()
+                };
+                let mut grp = TabGroup::new(&resolved_name);
                 grp.colour_hex = colour.to_string();
                 grp.parent_id = parent_id;
                 grp.space_id = Some(g.active_space_id);
@@ -1059,11 +1086,73 @@ impl AppState {
                 for t in &mut g.snapshot.tabs {
                     if tab_ids.contains(&t.id) {
                         t.group_id = Some(gid);
+                        t.is_pinned = false;
+                        t.is_pin_row = false;
+                        t.pin_folder_id = None;
                     }
                 }
                 drop(g);
                 self.persist_snapshot();
                 self.emit(HostCommand::SyncChromeUi);
+            }
+            "rename_group" => {
+                if let Some(gid) = msg.get("groupId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let next_name = msg.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if !next_name.is_empty() {
+                        let mut g = self.inner.write().unwrap();
+                        if let Some(grp) = g.snapshot.tab_groups.iter_mut().find(|gr| gr.id == gid) {
+                            grp.name = next_name.chars().take(64).collect();
+                        }
+                        drop(g);
+                        self.persist_snapshot();
+                        self.emit(HostCommand::SyncChromeUi);
+                    }
+                }
+            }
+            "new_tab_in_group" => {
+                if let Some(gid) = msg.get("groupId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let url = msg
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .and_then(Self::validate_http_page_url)
+                        .unwrap_or_default();
+                    let (new_id, sid, pid) = {
+                        let mut g = self.inner.write().unwrap();
+                        let pid = g.active_profile_id;
+                        let sid = g
+                            .snapshot
+                            .tab_groups
+                            .iter()
+                            .find(|gr| gr.id == gid)
+                            .and_then(|gr| gr.space_id)
+                            .unwrap_or(g.active_space_id);
+                        if let Some(grp) = g.snapshot.tab_groups.iter_mut().find(|gr| gr.id == gid) {
+                            grp.collapsed = false;
+                        }
+                        let mut tab = TabItem::new(sid, &url);
+                        tab.group_id = Some(gid);
+                        let id = tab.id;
+                        g.snapshot.tabs.push(tab);
+                        g.active_tab_id = Some(id);
+                        g.active_space_id = sid;
+                        g.modal_open = None;
+                        Self::touch_recent(&mut g.recent_tab_history, id);
+                        (id, sid, pid)
+                    };
+                    if Self::is_live_web_url(&url) {
+                        self.emit(HostCommand::EnsureTabLoaded {
+                            tab_id: new_id,
+                            space_id: sid,
+                            profile_id: pid,
+                            url,
+                            is_private: false,
+                            reload_from_origin: false,
+                        });
+                    }
+                    self.persist_snapshot();
+                    self.emit_layout_sync();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
             }
             "nest_group" => {
                 if let Some(gid) = msg.get("groupId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
@@ -1098,12 +1187,25 @@ impl AppState {
             "delete_group" => {
                 if let Some(gid) = msg.get("groupId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     let mut g = self.inner.write().unwrap();
-                    for t in &mut g.snapshot.tabs {
-                        if t.group_id == Some(gid) {
-                            t.group_id = None;
+                    let mut to_remove = vec![gid];
+                    let mut idx = 0;
+                    while idx < to_remove.len() {
+                        let parent = to_remove[idx];
+                        idx += 1;
+                        for gr in &g.snapshot.tab_groups {
+                            if gr.parent_id == Some(parent) && !to_remove.contains(&gr.id) {
+                                to_remove.push(gr.id);
+                            }
                         }
                     }
-                    g.snapshot.tab_groups.retain(|gr| gr.id != gid && gr.parent_id != Some(gid));
+                    for t in &mut g.snapshot.tabs {
+                        if let Some(tgid) = t.group_id {
+                            if to_remove.contains(&tgid) {
+                                t.group_id = None;
+                            }
+                        }
+                    }
+                    g.snapshot.tab_groups.retain(|gr| !to_remove.contains(&gr.id));
                     drop(g);
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);
@@ -1453,7 +1555,7 @@ impl AppState {
                     id: Uuid::new_v4(),
                     space_id: sid,
                     title: deck_title,
-                    subtitle: format!("{sp_name} · BrexSearch Deck"),
+                    subtitle: format!("{sp_name} · Brexzen Search Deck"),
                     accent_hex: accent,
                     slides,
                     created_utc: Utc::now(),
@@ -2039,7 +2141,7 @@ impl AppState {
                 if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     let require_hello = self.inner.read().unwrap().settings.ask_windows_hello_before_filling;
                     let allow = if require_hello && WindowsHelloService::is_available() {
-                        WindowsHelloService::request_verification("BrexSearch wants to view a saved password.").verified
+                        WindowsHelloService::request_verification("Brexzen Search wants to view a saved password.").verified
                     } else {
                         true
                     };
@@ -2267,7 +2369,7 @@ impl AppState {
                 let u = msg.get("url").and_then(|v| v.as_str()).unwrap_or("https://www.google.com");
                 self.emit(HostCommand::OpenLittleWindow {
                     url: u.to_string(),
-                    title: "BrexSearch Little Window".to_string(),
+                    title: "Brexzen Search Little Window".to_string(),
                 });
             }
             "open_float_video" => {
@@ -2355,7 +2457,7 @@ impl AppState {
             }
             "export_spaces" => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("brexsearch-spaces.json")
+                    .set_file_name("brexzen-search-spaces.json")
                     .add_filter("JSON", &["json"])
                     .save_file()
                 {

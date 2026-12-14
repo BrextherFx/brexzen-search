@@ -27,6 +27,14 @@ export function faviconUrl(url: string | null | undefined): string | null {
   return `${origin}/favicon?host=${encodeURIComponent(h)}`;
 }
 
+export function appAssetUrl(path: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : 'brex://app';
+  return `${origin}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export function tabDisplayTitle(tab: Pick<TabItem, 'customName' | 'title' | 'url'>): string {
   if (tab.customName && tab.customName.trim()) return tab.customName;
   if (tab.title && tab.title.trim()) return tab.title;

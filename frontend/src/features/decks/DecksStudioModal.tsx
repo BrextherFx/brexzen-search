@@ -172,7 +172,7 @@ export function DecksStudioModal() {
               <div className="deck-slide-canvas">
                 <div>
                   <div className="deck-slide-kicker">
-                    {(activeSpace?.name || 'PERSONAL').toUpperCase()} · BREXSEARCH DECK · SLIDE{' '}
+                    {(activeSpace?.name || 'PERSONAL').toUpperCase()} · BREXZEN DECK · SLIDE{' '}
                     {String(safeSlideIdx + 1).padStart(2, '0')} /{' '}
                     {String(activeDeck.slides.length).padStart(2, '0')}
                   </div>

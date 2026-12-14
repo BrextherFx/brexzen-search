@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="assets/icons/Search_256.png" width="84" height="84" alt="BrexSearch Icon" />
+<img src="assets/icons/Search_256.png" width="92" height="92" alt="Brexzen Search Liquid Glass Logo" />
 
-# BrexSearch
+# Brexzen Search
 
 **Fast, spatial Windows & Android browser powered by Rust, Chromium / WebView2, React, and Jetpack Compose.**
 
 <p>
-  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Release-v1.0.42-6366f1?style=flat-square&logo=github" alt="Release v1.0.42" /></a>
-  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Windows_Lite-4.03_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.03 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Windows_Chromium-127.99_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 127.99 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Android_APK-1.87_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 1.87 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Release-v1.0.43-6366f1?style=flat-square&logo=github" alt="Release v1.0.43" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Windows_Lite-4.64_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.64 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Windows_Chromium-128.59_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 128.59 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43"><img src="https://img.shields.io/badge/Android_APK-2.23_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.23 MB" /></a>
   <img src="https://img.shields.io/badge/Stack-Rust_%2B_React_%2B_Compose-18181b?style=flat-square" alt="Rust + React + Jetpack Compose" />
 </p>
 
@@ -18,8 +18,8 @@
   <a href="#download">Download</a> ·
   <a href="#visual-tour">Visual Tour</a> ·
   <a href="#features">Features</a> ·
+  <a href="#whats-new-in-v1043">What's New</a> ·
   <a href="#size--performance-engineering">Size Optimization</a> ·
-  <a href="#whats-new-in-v1042">What's New</a> ·
   <a href="#build-from-source">Build from Source</a>
 </p>
 
@@ -27,10 +27,10 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-light.png">
-  <img alt="BrexSearch Orbital Home & Inline Autotype" src="docs/screenshots/hero-dark.png" width="100%">
+  <img alt="Brexzen Search Orbital Home & Inline Autotype" src="docs/screenshots/hero-dark.png" width="100%">
 </picture>
 
-<sub><i>Orbital home canvas with live inline Tab-autotype (adapts automatically between Dark <b>Eclipse Noir</b> and Light <b>Zenith Ivory</b> to match your GitHub theme).</i></sub>
+<sub><i>Orbital home canvas with the Liquid Glass 3D mark and live inline Tab-autotype (adapts automatically between Dark <b>Eclipse Noir</b> and Light <b>Zenith Ivory</b> to match your GitHub theme).</i></sub>
 
 </div>
 
@@ -38,13 +38,13 @@
 
 ## Download
 
-All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**BrexSearch v1.0.42 Release**](https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42) page.
+All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.43 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.43) page.
 
 | Edition | Platform & Engine | Installer / APK | Portable ZIP | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **BrexSearch Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexSearchLiteSetup-1.0.42-win-x64.exe` (**4.03 MB**) | `BrexSearchLite-1.0.42-win-x64-portable.zip` (**2.44 MB**) | Ultra-fast lightweight desktop install (`5.22 MB` exe) |
-| **BrexSearch Standalone** | Windows 10/11 x64 · Bundled Chromium 158 (CEF) | `BrexSearchSetup-1.0.42-win-x64.exe` (**127.99 MB**) | `BrexSearch-1.0.42-win-x64-portable.zip` (**175.81 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
-| **BrexSearch Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexSearch-Android-1.0.42.apk` (**1.87 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
+| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.43-win-x64.exe` (**4.64 MB**) | `BrexzenSearchLite-1.0.43-win-x64-portable.zip` (**2.62 MB**) | Ultra-fast lightweight desktop install (`5.42 MB` exe) |
+| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.43-win-x64.exe` (**128.59 MB**) | `BrexzenSearch-1.0.43-win-x64-portable.zip` (**176.10 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
+| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.43.apk` (**2.23 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
 
 ---
 
@@ -53,25 +53,25 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/split-view.png" alt="BrexSearch Split View & Sidebar Favorites" width="100%" /><br />
-      <strong>Spatial Workspaces & Multi-Pane Split View</strong><br />
-      <sub>Resizable side-by-side panes, combined Split Pills, 4-column Favorites & live autotype.</sub>
+      <img src="docs/screenshots/split-view.png" alt="Brexzen Search Split View & Sidebar Groups" width="100%" /><br />
+      <strong>Spatial Workspaces, Clean Groups &amp; Split View</strong><br />
+      <sub>Resizable side-by-side panes, clean expandable <code>Group 1</code> cards, 4-column Favorites &amp; live autotype.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/member-id.png" alt="BrexSearch Setup Guide & 3D Editorial Member ID Card" width="100%" /><br />
-      <strong>4-Step Setup & 3D Editorial Member ID Card</strong><br />
-      <sub>Flippable passport card with live tilt glare, Obsidian/Cobalt/Editorial finishes & PNG share.</sub>
+      <img src="docs/screenshots/member-id.png" alt="Brexzen Search Setup Guide & 3D Editorial Member ID Card" width="100%" /><br />
+      <strong>4-Step Setup &amp; 3D Editorial Member ID Card</strong><br />
+      <sub>Flippable passport card with live tilt glare, Obsidian/Cobalt/Editorial finishes &amp; PNG share.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <img src="docs/screenshots/color-dial.png" alt="OKLab Space Color & Theme Dial" width="100%" /><br />
       <strong>Perceptual OKLab 0–11 Rotary Color Dial</strong><br />
-      <sub>Right-anchored frosted tint dial, 8 paired swatches, Auto/Dark/Light look & glass controls.</sub>
+      <sub>Right-anchored frosted tint dial, 8 paired swatches, Auto/Dark/Light look &amp; glass controls.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/decks-studio.png" alt="BrexSearch Decks Studio" width="100%" /><br />
-      <strong>Decks Studio & Encrypted AI Sidecar</strong><br />
+      <img src="docs/screenshots/decks-studio.png" alt="Brexzen Search Decks Studio" width="100%" /><br />
+      <strong>Decks Studio &amp; Encrypted AI Sidecar</strong><br />
       <sub>Synthesize active workspace tabs into editable slide decks alongside local or cloud AI.</sub>
     </td>
   </tr>
@@ -79,74 +79,72 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 ---
 
+## What's New in v1.0.43
+
+- **Brexzen Search Rebrand & Studio Liquid Glass 3D Logo:** Rebranded across Windows Standalone, Windows Lite, and Android as **Brexzen Search**, anchored by a sculpted Liquid Glass 3D app icon (`assets/icons/Search_256.png`, `Search.ico`, Android adaptive launcher mipmaps) combining a deep velvet purple-obsidian tile, translucent aqua-sapphire glass pebble, and pearlescent silver calligraphic `B`.
+- **Native Windows Logo Embedding (`build.rs`, `win32/mod.rs`, `BrexzenSearchSetup.iss`):** Fixed missing `.rc` icon compilation (`winres.h` removal + strict `rc.exe` check) and added direct PE `RT_GROUP_ICON #1` injection into `BrexzenSearch.exe`, `BrexzenSearch.dll`, and `BrexzenSearchLite.exe` alongside `LoadImageW` (`ICON_BIG`/`ICON_SMALL`) + `WM_SETICON` runtime binding so Desktop shortcuts, File Explorer, Taskbar, and window frames always display the Brexzen logo.
+- **Minimize → Restore Compositor Fix (`win32/mod.rs`, `brex_chromium/src/host.rs`, `cef_host.rs`, `webview_lite.rs`):** Fixed blank/blurred DWM surfaces after minimizing and restoring on both Standalone CEF and Windows Lite by tracking `WindowEvent::Minimized` / `WindowEvent::Restored` and `WM_ACTIVATE`, unhiding child browser compositors, nudging bounds + `NotifyParentWindowPositionChanged()`, calling `was_resized()`, and forcing child tree redraw (`force_redraw_tree`).
+- **Full Windows Reader Mode (`reader.js`, `commands.rs`, `TopBar.tsx`, `Sidebar.tsx`):** Added an isolated Shadow DOM Reader Mode overlay on Windows matching mobile parity — structured article extraction, floating toolbar (`A-`/`A+` font size `14–28px`, **Sepia** / **Paper** / **Night** themes, **Serif** / **Sans** fonts, persistent preferences), `Escape`/navigation reset, keyboard shortcuts (`Ctrl+Shift+E`, `Ctrl+Alt+R`), and a dedicated address-bar toggle button.
+- **Clean Minimal Sidebar Tab Groups (`Sidebar.tsx`, `shell.css`, `messages.rs`):** Replaced noisy count badges/dots with clean translucent `.group-card` folders (`Group 1 ⌄`), auto-numbered creation, inline double-click renaming, hover-only `+` new-tab / `×` ungroup actions, and recursive nested group cleanup without losing tabs.
+- **Styled Dark & Light HiDPI Installers (`BrexzenSearchSetup.iss`, `BrexzenSearchLiteSetup.iss`):** Custom `100%` + `200%` HiDPI frosted-glass wizard banners adapting automatically to Windows Dark and Light modes.
+- **BugHunter Security & Stability Hardening:** UTF-8 char-safe hover URL truncation, origin-verified WebView2 shell IPC messages, HTTPS-only autofill & trusted GitHub release host verification (`crates/brex_services` + Android `AppUpdateManager.kt`), bounded 64 KB named-pipe reads, AI API-key log redaction, and hardened Android WebView file/content scheme isolation (`android:allowBackup="false"`).
+
+<details>
+<summary><strong>Previous Releases: v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+
+### v1.0.42 — Windows Lite Edition, Slimmer Builds & Modular Engine
+- Introduced **Brexzen Search Lite** powered by Windows Edge WebView2 (`BrexzenSearchLite.exe`), slimmed CEF staging (`en-US.pak` + `lzma2/ultra64` + LTO symbol stripping), refactored the bridge into 8 focused modules, added React `React.lazy()` code splitting, and shrank Android R8 resources.
+
+### v1.0.41 — Favorites Management, Gesture Mobile UI & Android Updater
+- Added hover `×` Favorites removal, `unload_pinned_tab`, bottom gesture pill + vertical Tab Sheet on Android, and SHA-256 verified GitHub in-app updates.
+
+### v1.0.40 — shadcn/Aceternity UI, Editorial Member ID & Split View Stability
+- Zinc neutral surfaces, Editorial Poster 3D Member ID cards on Windows and Android with PNG sharing, and safe Alloy Split View child-HWND closure.
+
+### v1.0.39 — Native Android Launch & Contrast Fixes
+- Shipped the 9-module Jetpack Compose Management Hub (`ShieldEngine`, Keystore `VaultStorage`, Userscripts, Passwords, Downloads, Backup) and Edge-to-Edge system bar sync.
+
+</details>
+
+---
+
 ## Features
 
-| Capability | Windows (`BrexSearch` & `BrexSearch Lite`) | Android (`com.brexther.brexsearch`) |
+| Capability | Windows (`BrexzenSearch` & `BrexzenSearchLite`) | Android (`com.brexther.brexsearch`) |
 | :--- | :--- | :--- |
-| **Workspaces & Split View** | OKLab-tinted Spaces, 4-col Favorites grid (hover `×` remove + unload without unpinning), `Read Later`, 2–4 pane resizable Split View | Bottom 48dp gesture pill (tap Omnibox, swipe L/R tabs, swipe up Tab Sheet, long-press actions) + tablet 6-col Favorites grid |
-| **Privacy Shield & Blocker** | Request/tracker blocking, click-tracker URL stripping (`fbclid`, `gclid`, `ttclid`), HTTPS-First upgrades, per-site whitelists | Native `shouldInterceptRequest` ad/tracker/cryptominer filter (`Off` / `Standard` / `Strict`), CSS cosmetic hiding & YouTube pre-roll skip |
-| **Appearance & Wallpapers** | Generative **Orbital Wallpapers** (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`), Dusk darkening & frosted glass | Shared Orbital Canvas wallpapers, adaptive Dark/Light system bars & centered tablet/landscape layout (`640dp` max width) |
-| **Member ID & Setup** | 4-step first-run onboarding + interactive 3D tilt/flip Editorial Member ID with clipboard PNG copy & `1080×1600` download | Matching 4-step Setup Guide + AGSL `RuntimeShader` 3D tilt/flip Member ID with native Android `FileProvider` PNG sharing |
+| **Workspaces, Groups & Split View** | OKLab-tinted Spaces, 4-col Favorites grid, clean `.group-card` Tab Groups (double-click rename, `+` tab, `×` ungroup), `Read Later`, 2–4 pane resizable Split View | Bottom 48dp gesture pill (tap Omnibox, swipe L/R tabs, swipe up Tab Sheet, long-press actions) + tablet 6-col Favorites grid |
+| **Reader Mode & Privacy Shield** | Shadow DOM Reader Mode (`Sepia`/`Paper`/`Night`, `Serif`/`Sans`, `A-`/`A+`), tracker blocking, click-tracker stripping (`fbclid`, `gclid`, `ttclid`), HTTPS-First upgrades | Built-in Reader Mode dialog (`Sepia`/`Dark`, `A-`/`A+`), native `shouldInterceptRequest` ad/tracker/cryptominer filter & YouTube guard |
+| **Appearance & Wallpapers** | Generative **Orbital Wallpapers** (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`), Dusk darkening & frosted glass | Shared Orbital Canvas wallpapers, adaptive Dark/Light system bars & centered tablet/landscape layout |
+| **Member ID & Setup** | 4-step onboarding + interactive 3D tilt/flip Editorial Member ID with clipboard PNG copy & `1080×1600` download | Matching 4-step Setup Guide + AGSL `RuntimeShader` 3D tilt/flip Member ID with native Android `FileProvider` PNG sharing |
 | **AI, Vault & Utilities** | Offline page summarizer + Windows DPAPI-encrypted keys (Gemini, OpenAI, Anthropic, OpenRouter, Ollama), SQLite vault, Decks Studio | Offline summarizer + Android Keystore `EncryptedSharedPreferences`, optional Biometric lock, 9-module Management Hub & in-app updater |
 
 ---
 
 ## Size & Performance Engineering
 
-Introduced in `v1.0.42`, BrexSearch pairs a lightweight **Windows Lite** WebView2 target with aggressive dead-code removal, Rust LTO symbol stripping, single-locale CEF staging, React code-splitting, and Android R8 shrinking:
+Brexzen Search pairs a ~4.6 MB **Windows Lite** WebView2 target with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `308.96 KB` / `94.67 KB` gzip), and Android R8 shrinking:
 
-| Artifact / Metric | Baseline (`v1.0.41`) | Optimized (`v1.0.42`) | Change |
-| :--- | ---: | ---: | ---: |
-| **Windows Lite Executable (`BrexSearchLite.exe`)** | 429.44 MB unpacked | **5.22 MB** (`5,468,672` B) | **-98.8%** |
-| **Windows Lite Portable ZIP / Installer** | 189.78 MB / 171.06 MB | **2.44 MB** / **4.03 MB** | **-98.7%** / **-97.6%** |
-| **Windows CEF Setup (`en-US.pak` + `lzma2/ultra64`)** | 171.06 MB (`179,372,140` B) | **127.99 MB** (`134,203,347` B) | **-25.2%** |
-| **Native Backend Core (`BrexSearch.dll`)** | 11.16 MB (`11,706,880` B) | **5.80 MB** (`6,079,488` B) | **-48.0%** |
-| **CEF Locales Staged** | 50.53 MB (220 `.pak` files) | **0.58 MB** (1 `en-US.pak`) | **-98.8%** |
-| **Frontend Initial Bundle (`app.js`)** | 441.86 KB (124.39 KB gzip) | **307.08 KB** (94.17 KB gzip) | **-30.5%** |
-| **Android Release APK** | 2.11 MB (`2,208,146` B) | **1.87 MB** (`1,962,218` B) | **-11.1%** |
-
----
-
-## What's New in v1.0.42
-
-- **New Windows Lite Edition (`crates/brex_app/src/lite_main.rs`, `webview_lite.rs`):** Dual-engine `cef-engine` / `lite-webview2` Cargo architecture backed by Windows' built-in Edge WebView2 Runtime — producing a **5.22 MB** standalone binary, **2.44 MB** portable ZIP, and **4.03 MB** installer with zero external `.dll`/`.pak` runtime payload.
-- **Standalone CEF Size Reduction (`Cargo.toml`, `build.rs`, `BrexSearchSetup.iss`):** Enabled `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, and `strip = "symbols"`, staged only `en-US.pak` by default (`BREX_CEF_LOCALES`), switched Inno Setup to `lzma2/ultra64`, and removed 4 dead crates (`brex_extensions`, `brex_profiles`, `brex_security`, `brex_sync`) plus 3 unreferenced image assets.
-- **Modular Bridge Refactor (`crates/brex_app/src/bridge/`):** Split the 6,363-line `bridge/mod.rs` monolith into 8 single-responsibility submodules (`mod.rs`, `types.rs`, `messages.rs`, `commands.rs`, `tabs.rs`, `scripts.rs`, `agent.rs`, `tests.rs`).
-- **Frontend Code-Splitting & Responsive Polish (`vite.config.ts`, `App.tsx`, `StageSurface.tsx`, `shell.css`, `modals.css`):** Lazy-loaded secondary modals and internal pages via `React.lazy()` + `<Suspense>`, stripped console/debugger calls in production, and added mobile/tablet drawer layouts plus `@media (pointer: coarse)` hit targets.
-- **Android APK Shrinking & Tablet Polish (`build.gradle.kts`, `proguard-rules.pro`, `HomeScreen.kt`, `MainActivity.kt`):** Added `resourceConfigurations += listOf("en")` and R8 `-repackageclasses` + log stripping (`resources.arsc` cut to `107,336` bytes), centered wide layouts (`BoxWithConstraints` 6-column Favorites on tablets), and bumped bottom bar touch targets to `48dp`.
-
-<details>
-<summary><strong>Previous Releases: v1.0.41, v1.0.40 & v1.0.39 Changelogs</strong></summary>
-
-### v1.0.41 — Favorites Management, Gesture Mobile UI & Android Updater
-- **Windows Favorites Removal & Unloading:** Added hover `×` remove buttons on `.pin-square` tiles, Favorite-aware context menu actions, and `unload_pinned_tab` so closing an active Favorite destroys its live Chromium webview and returns it to sleep without unpinning.
-- **Search-Browser-Style Mobile Pill & Vertical Tab Sheet (`MainActivity.kt`, `OverlaysAndSheets.kt`):** Single floating gesture bar (tap Omnibox, swipe L/R across tabs, swipe up Tab Sheet, long-press Quick Actions), scrollable Space chips, swipe-to-dismiss rows, and WebView lifecycle leak fixes.
-- **Android GitHub Auto-Updater (`AppUpdateManager.kt`):** Checks `BrextherFx/brexsearch/releases/latest`, verifies SHA-256 against `CHECKSUMS.txt`, and installs signed APKs via `FileProvider`.
-
-### v1.0.40 — shadcn/Aceternity UI, Editorial Member ID & Split View Stability
-- **UI Polish:** Zinc neutral surfaces, moving-border search composer beams, specular headers, and redesigned Editorial Poster 3D Member ID cards on both Windows and Android with `1080×1600` PNG sharing.
-- **Split View Stability (`brex_chromium`):** Implemented `BrexLifeSpanHandler::do_close` for embedded Alloy views so closing a split pane or live tab destroys only its child HWND cleanly, plus smooth proportional flex divider resizing (`setPointerCapture`).
-
-### v1.0.39 — Native Android Launch & Contrast Fixes
-- Shipped the 9-module Jetpack Compose Management Hub (`ShieldEngine`, Keystore `VaultStorage`, Userscripts, Passwords, Downloads, Backup), Edge-to-Edge system bar synchronization, and R8 Tink rules.
-
-</details>
+| Artifact (`v1.0.43`) | Unpacked / Binary Size | Installer / Package Size |
+| :--- | ---: | ---: |
+| **Windows Lite (`BrexzenSearchLite`)** | **5.42 MB** (`5,680,128` B) `.exe` | **4.64 MB** Setup / **2.62 MB** ZIP |
+| **Windows Standalone CEF (`BrexzenSearch`)** | **4.05 MB** `.exe` + **6.00 MB** `.dll` | **128.59 MB** Setup / **176.10 MB** ZIP |
+| **Android Release APK (`BrexzenSearch-Android`)** | **2.23 MB** (`2,334,362` B) signed APK | — |
 
 ---
 
 ## Build from Source
 
-### Windows 10/11 x64 — Lite Edition (WebView2, ~4 MB)
+### Windows 10/11 x64 — Lite Edition (WebView2, ~4.6 MB)
 Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer packaging).
 
 ```powershell
-cd BrexSearch
+git clone https://github.com/BrextherFx/brexzen-search.git
+cd brexzen-search
 .\scripts\build-lite.ps1
 ```
 
-### Windows 10/11 x64 — Standalone Chromium (CEF 158)
+### Windows 10/11 x64 — Standalone Chromium (CEF)
 ```powershell
-cd BrexSearch
 .\scripts\fetch-cef.ps1
 .\scripts\build-release.ps1
 ```
@@ -155,7 +153,7 @@ cd BrexSearch
 Prerequisites: JDK 21 and Android SDK (`platforms;android-35`, `build-tools;35.0.0`).
 
 ```powershell
-cd BrexSearch\android
+cd android
 .\gradlew.bat testDebugUnitTest assembleDebug assembleRelease --no-daemon
 ```
 

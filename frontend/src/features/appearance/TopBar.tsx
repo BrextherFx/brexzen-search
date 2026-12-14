@@ -2,6 +2,7 @@ import {
   AlignLeft,
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Bookmark,
   Columns2,
   Copy,
@@ -216,6 +217,21 @@ export function TopBar() {
                 >
                   <Shield size={13} />
                   {blockedCount > 0 && <span className="shield-count-pill">{blockedCount}</span>}
+                </button>
+              )}
+
+              {isLiveWebUrl(activeTab?.url) && (
+                <button
+                  type="button"
+                  className={`icon-btn topbar-reader-btn ${activeTab?.isReaderMode ? 'is-active' : ''}`}
+                  style={{ width: 22, height: 22 }}
+                  title="Reader Mode (Ctrl+Shift+E)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    postToHost({ type: 'trigger_command', commandId: 'view.reader' });
+                  }}
+                >
+                  <BookOpen size={13} />
                 </button>
               )}
 

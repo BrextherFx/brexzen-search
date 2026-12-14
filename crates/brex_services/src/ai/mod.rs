@@ -52,7 +52,11 @@ impl AiClient {
             AiProviderKind::Ollama => "http://127.0.0.1:11434/v1/".to_string(),
             AiProviderKind::LmStudio => "http://127.0.0.1:1234/v1/".to_string(),
             AiProviderKind::Local => local_server_url
-                .filter(|s| !s.trim().is_empty())
+                .map(str::trim)
+                .filter(|s| {
+                    let low = s.to_ascii_lowercase();
+                    low.starts_with("http://") || low.starts_with("https://")
+                })
                 .unwrap_or("http://127.0.0.1:8090/v1/")
                 .to_string(),
         }
@@ -70,6 +74,41 @@ impl AiClient {
         }
     }
 
+    fn sanitize_error_text(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let rest = &raw[i..];
+            let lower = rest.to_ascii_lowercase();
+            let prefix_len = if lower.starts_with("bearer ") {
+                Some(7usize)
+            } else if rest.starts_with("sk-ant-") || rest.starts_with("sk-") || rest.starts_with("AIza") {
+                Some(0usize)
+            } else {
+                None
+            };
+            if let Some(pfx) = prefix_len {
+                if pfx > 0 {
+                    out.push_str(&rest[..pfx]);
+                    i += pfx;
+                }
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}' | b')') {
+                    i += 1;
+                }
+                out.push_str("[REDACTED]");
+                continue;
+            }
+            if let Some(ch) = rest.chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
     fn format_provider_error(status: u16, raw_body: &str) -> String {
         if let Ok(val) = serde_json::from_str::<Value>(raw_body.trim()) {
             let err_obj = if let Some(arr) = val.as_array() {
@@ -83,10 +122,10 @@ impl AiClient {
                 .and_then(|m| m.as_str())
                 .or_else(|| err_obj.get("message").and_then(|m| m.as_str()))
             {
-                return format!("Provider error ({status}): {}", msg.trim());
+                return format!("Provider error ({status}): {}", Self::sanitize_error_text(msg.trim()));
             }
         }
-        let snippet: String = raw_body.trim().chars().take(240).collect();
+        let snippet: String = Self::sanitize_error_text(raw_body.trim()).chars().take(240).collect();
         if snippet.is_empty() {
             format!("Provider returned HTTP {status}.")
         } else {
@@ -520,7 +559,7 @@ impl AiClient {
                 if provider == AiProviderKind::OpenRouter {
                     req = req
                         .header("HTTP-Referer", "https://searchbrowser.app")
-                        .header("X-Title", "BrexSearch");
+                        .header("X-Title", "Brexzen Search");
                 }
                 Ok(req)
             }

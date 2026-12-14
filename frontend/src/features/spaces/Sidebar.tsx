@@ -31,7 +31,7 @@ import { ArcProgressBar } from '../../components/ArcProgressBar';
 import { Favicon } from '../../components/Favicon';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
-import { hostOf, isLiveWebUrl, tabDisplayTitle } from '../../utils/browser';
+import { appAssetUrl, hostOf, isLiveWebUrl, tabDisplayTitle } from '../../utils/browser';
 import { TabRow } from '../tabs/TabRow';
 
 export function Sidebar() {
@@ -46,6 +46,9 @@ export function Sidebar() {
   const [favTitle, setFavTitle] = useState('');
   const [addingFolder, setAddingFolder] = useState(false);
   const [folderNameDraft, setFolderNameDraft] = useState('');
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [groupNameDraft, setGroupNameDraft] = useState('');
+  const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
 
   if (!snapshot) return null;
 
@@ -105,7 +108,7 @@ export function Sidebar() {
   if (iconsOnly) {
     return (
       <aside className="sidebar" style={{ padding: '10px 6px', alignItems: 'center' }}>
-        <img src="brex://app/icon.png" alt="" style={{ width: 22, height: 22, borderRadius: 6 }} />
+        <img src={appAssetUrl('/icon.png')} alt="Brexzen Search" style={{ width: 24, height: 24, borderRadius: 7 }} />
         <button
           className="icon-btn"
           title="Search / New Tab (Ctrl+L)"
@@ -550,15 +553,25 @@ export function Sidebar() {
           </div>
         )}
 
-        {/* Nested Tab Groups */}
+        {/* Clean Minimal Tab Groups */}
         {topGroups.map((grp) => {
           const groupTabs = spaceTabs.filter((t) => t.groupId === grp.id);
           const childGroups = snapshot.tabGroups.filter((cg) => cg.parentId === grp.id);
+          const isRenaming = renamingGroupId === grp.id;
           return (
             <div
               key={grp.id}
-              onDragOver={(e) => e.preventDefault()}
+              className={`group-card ${dragOverGroupId === grp.id ? 'is-drag-over' : ''}`}
+              data-group-id={grp.id}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragOverGroupId !== grp.id) setDragOverGroupId(grp.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverGroupId === grp.id) setDragOverGroupId(null);
+              }}
               onDrop={() => {
+                setDragOverGroupId(null);
                 if (dragTabId) {
                   postToHost({ type: 'move_tab_to_group', tabId: dragTabId, groupId: grp.id });
                 }
@@ -566,38 +579,79 @@ export function Sidebar() {
             >
               <div
                 className="group-head"
-                onClick={() => postToHost({ type: 'toggle_group', groupId: grp.id })}
+                onClick={() => {
+                  if (!isRenaming) postToHost({ type: 'toggle_group', groupId: grp.id });
+                }}
               >
-                {grp.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                <span
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: 99,
-                    background: grp.colourHex,
-                    flexShrink: 0,
-                  }}
-                />
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {grp.name}
+                {isRenaming ? (
+                  <input
+                    className="group-rename-input"
+                    autoFocus
+                    value={groupNameDraft}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setGroupNameDraft(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = groupNameDraft.trim();
+                      if (trimmed && trimmed !== grp.name) {
+                        postToHost({ type: 'rename_group', groupId: grp.id, name: trimmed });
+                      }
+                      setRenamingGroupId(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const trimmed = groupNameDraft.trim();
+                        if (trimmed && trimmed !== grp.name) {
+                          postToHost({ type: 'rename_group', groupId: grp.id, name: trimmed });
+                        }
+                        setRenamingGroupId(null);
+                      } else if (e.key === 'Escape') {
+                        setRenamingGroupId(null);
+                      }
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="group-title"
+                    title="Double-click to rename group"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setGroupNameDraft(grp.name);
+                      setRenamingGroupId(grp.id);
+                    }}
+                  >
+                    {grp.name}
+                  </span>
+                )}
+                <span className="group-chevron">
+                  {grp.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                 </span>
-                <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                  {groupTabs.length}
-                </span>
-                <button
-                  type="button"
-                  className="tab-close-mini"
-                  title="Remove Group"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    postToHost({ type: 'delete_group', groupId: grp.id });
-                  }}
-                >
-                  <X size={11} />
-                </button>
+                <div className="group-hover-actions">
+                  <button
+                    type="button"
+                    className="tab-close-mini"
+                    title="New tab in group"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      postToHost({ type: 'new_tab_in_group', groupId: grp.id });
+                    }}
+                  >
+                    <Plus size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="tab-close-mini"
+                    title="Ungroup / Remove Group"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      postToHost({ type: 'delete_group', groupId: grp.id });
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
               </div>
               {!grp.collapsed && (
-                <div className="folder-children">
+                <div className="group-body">
                   {groupTabs.map((t) => (
                     <TabRow
                       key={t.id}
@@ -611,16 +665,18 @@ export function Sidebar() {
                   {childGroups.map((cg) => {
                     const cgTabs = spaceTabs.filter((t) => t.groupId === cg.id);
                     return (
-                      <div key={cg.id}>
+                      <div key={cg.id} className="group-subcard">
                         <div
                           className="group-head"
                           onClick={() => postToHost({ type: 'toggle_group', groupId: cg.id })}
                         >
-                          {cg.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                          <span style={{ flex: 1 }}>{cg.name}</span>
+                          <span className="group-title">{cg.name}</span>
+                          <span className="group-chevron">
+                            {cg.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                          </span>
                         </div>
                         {!cg.collapsed && (
-                          <div className="folder-children">
+                          <div className="group-body">
                             {cgTabs.map((t) => (
                               <TabRow
                                 key={t.id}
@@ -903,8 +959,8 @@ export function Sidebar() {
           )}
           <button
             type="button"
-            className={`icon-btn ${activeTab?.isReaderMode ? 'active' : ''}`}
-            title="Toggle Reader Mode"
+            className={`icon-btn ${activeTab?.isReaderMode ? 'is-active' : ''}`}
+            title="Toggle Reader Mode (Ctrl+Shift+E)"
             onClick={() => postToHost({ type: 'trigger_command', commandId: 'view.reader' })}
           >
             <Glasses size={14} />

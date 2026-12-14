@@ -6,22 +6,22 @@ build = "build.rs"
 
 [features]
 default = ["cef-engine"]
-cef-engine = ["dep:cef", "dep:brex_chromium"]
+cef-engine = ["dep:cef", "dep:brex_chromium", "dep:brex_browser"]
 lite-webview2 = ["dep:webview2-com"]
 
 [lib]
-name = "BrexSearch"
+name = "BrexzenSearch"
 crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [[bin]]
-name = "BrexSearchLite"
+name = "BrexzenSearchLite"
 path = "src/lite_main.rs"
 required-features = ["lite-webview2"]
 
 [dependencies]
 anyhow.workspace = true
-brex_browser = { path = "../brex_browser" }
+brex_browser = { path = "../brex_browser", optional = true }
 brex_chromium = { path = "../brex_chromium", optional = true }
 brex_core = { path = "../brex_core" }
 brex_data = { path = "../brex_data" }

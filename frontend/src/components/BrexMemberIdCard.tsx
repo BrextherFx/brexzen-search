@@ -362,7 +362,7 @@ export function BrexMemberIdCard({
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) return;
 
-    const fileName = `BrexSearch-ID-${handle}.png`;
+    const fileName = `Brexzen-Search-ID-${handle}.png`;
     if (mode === 'share') {
       // Try copying crisp PNG directly to clipboard first, plus trigger Web Share if supported
       try {
@@ -417,8 +417,8 @@ export function BrexMemberIdCard({
           aria-pressed={flipped}
           aria-label={
             flipped
-              ? 'BrexSearch ID Card back side. Click to flip.'
-              : 'BrexSearch ID Card front side. Click to flip.'
+              ? 'Brexzen Search ID Card back side. Click to flip.'
+              : 'Brexzen Search ID Card front side. Click to flip.'
           }
           style={cardStyle}
           onClick={() => setFlipped((f) => !f)}
@@ -552,7 +552,7 @@ export function BrexMemberIdCard({
                   ))}
                 </div>
                 <div className="idc-ed-back-meta">
-                  <span>{preview ? 'DRAFT · V1.0.42' : 'BREXSEARCH v1.0.42'}</span>
+                  <span>{preview ? 'DRAFT · V1.0.43' : 'BREXZEN v1.0.43'}</span>
                   <span>{serial}</span>
                 </div>
               </div>

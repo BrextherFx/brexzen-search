@@ -168,20 +168,36 @@ impl Default for UpdateChecker {
 
 impl UpdateChecker {
     pub const DEFAULT_APPCAST_URL: &'static str =
-        "https://api.github.com/repos/BrextherFx/brexsearch/releases/latest";
+        "https://api.github.com/repos/BrextherFx/brexzen-search/releases/latest";
 
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
-            .user_agent("BrexSearch-Updater/1.0")
+            .user_agent("BrexzenSearch-Updater/1.0")
             .timeout(std::time::Duration::from_secs(12))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let dl_http = reqwest::Client::builder()
-            .user_agent("BrexSearch-Updater/1.0")
+            .user_agent("BrexzenSearch-Updater/1.0")
             .timeout(std::time::Duration::from_secs(180))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self { http, dl_http }
+    }
+
+    pub fn is_trusted_release_url(raw_url: &str) -> bool {
+        let Ok(parsed) = Url::parse(raw_url.trim()) else {
+            return false;
+        };
+        if !parsed.scheme().eq_ignore_ascii_case("https") {
+            return false;
+        }
+        let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
+            return false;
+        };
+        host == "github.com"
+            || host.ends_with(".github.com")
+            || host == "githubusercontent.com"
+            || host.ends_with(".githubusercontent.com")
     }
 
     pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -221,10 +237,19 @@ impl UpdateChecker {
         None
     }
 
-    /// Parses either GitHub Releases API JSON or an appcast JSON document.
+    /// Parses either GitHub Releases API JSON or an appcast JSON document (defaults to Standalone CEF edition).
     pub fn parse_release_json(
         doc: &Value,
         current_version: &str,
+    ) -> Result<Option<AppReleaseInfo>, String> {
+        Self::parse_release_json_for_edition(doc, current_version, false)
+    }
+
+    /// Parses GitHub Releases API JSON with edition-aware asset selection (`prefer_lite` for WebView2 Lite vs CEF).
+    pub fn parse_release_json_for_edition(
+        doc: &Value,
+        current_version: &str,
+        prefer_lite: bool,
     ) -> Result<Option<AppReleaseInfo>, String> {
         let raw_ver = doc
             .get("version")
@@ -275,9 +300,28 @@ impl UpdateChecker {
                     checksums_url = Some(dl.to_string());
                     continue;
                 }
-                let prio = if low.ends_with(".exe") && low.contains("setup") {
+                let is_lite = low.contains("lite");
+                let prio = if prefer_lite {
+                    if low.ends_with(".exe") && low.contains("setup") && is_lite {
+                        6
+                    } else if low.ends_with(".zip") && is_lite && low.contains("win") {
+                        5
+                    } else if low.ends_with(".exe") && is_lite {
+                        4
+                    } else if low.ends_with(".exe") && low.contains("setup") {
+                        3
+                    } else if low.ends_with(".zip") && low.contains("win") {
+                        2
+                    } else {
+                        0
+                    }
+                } else if low.ends_with(".exe") && low.contains("setup") && !is_lite {
+                    6
+                } else if low.ends_with(".exe") && !is_lite {
+                    5
+                } else if low.ends_with(".zip") && low.contains("win") && !is_lite {
                     4
-                } else if low.ends_with(".exe") {
+                } else if low.ends_with(".exe") && low.contains("setup") {
                     3
                 } else if low.ends_with(".zip") && low.contains("win") {
                     2
@@ -335,6 +379,16 @@ impl UpdateChecker {
         current_version: &str,
         appcast_url: Option<&str>,
     ) -> UpdateCheckOutcome {
+        self.check_with_outcome_for_edition(current_version, appcast_url, false)
+            .await
+    }
+
+    pub async fn check_with_outcome_for_edition(
+        &self,
+        current_version: &str,
+        appcast_url: Option<&str>,
+        prefer_lite: bool,
+    ) -> UpdateCheckOutcome {
         let url = appcast_url.unwrap_or(Self::DEFAULT_APPCAST_URL);
         let resp = match self
             .http
@@ -359,7 +413,7 @@ impl UpdateChecker {
                 .unwrap_or_else(|| format!("HTTP {status}"));
             return UpdateCheckOutcome::Error(msg);
         }
-        match Self::parse_release_json(&doc, current_version) {
+        match Self::parse_release_json_for_edition(&doc, current_version, prefer_lite) {
             Ok(Some(info)) => UpdateCheckOutcome::Available(info),
             Ok(None) => UpdateCheckOutcome::UpToDate,
             Err(e) => UpdateCheckOutcome::Error(e),
@@ -382,7 +436,10 @@ impl UpdateChecker {
             .download_url
             .as_deref()
             .ok_or_else(|| "No installer download URL found for this release".to_string())?;
-        let default_name = format!("BrexSearchSetup-{}-win-x64.exe", release.version);
+        if !Self::is_trusted_release_url(url) {
+            return Err(format!("Blocked untrusted update download URL: {url}"));
+        }
+        let default_name = format!("BrexzenSearchSetup-{}-win-x64.exe", release.version);
         let raw_name = release.asset_name.as_deref().unwrap_or(&default_name);
         let safe_name: String = raw_name
             .chars()
@@ -420,7 +477,11 @@ impl UpdateChecker {
 
         let mut expected_sha = release.sha256.clone();
         if expected_sha.is_none() {
-            if let Some(ck_url) = release.checksums_url.as_deref() {
+            if let Some(ck_url) = release
+                .checksums_url
+                .as_deref()
+                .filter(|u| Self::is_trusted_release_url(u))
+            {
                 if let Ok(ck_resp) = self.http.get(ck_url).send().await {
                     if ck_resp.status().is_success() {
                         if let Ok(txt) = ck_resp.text().await {
@@ -439,7 +500,7 @@ impl UpdateChecker {
             }
         }
 
-        let dir = std::env::temp_dir().join("BrexSearchUpdate");
+        let dir = std::env::temp_dir().join("BrexzenSearchUpdate");
         std::fs::create_dir_all(&dir).map_err(|e| format!("Temp dir error: {e}"))?;
         let out_path = dir.join(&safe_name);
         std::fs::write(&out_path, &bytes).map_err(|e| format!("Write update error: {e}"))?;

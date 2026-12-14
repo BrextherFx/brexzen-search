@@ -223,7 +223,7 @@ data class AiMessage(
     val id: String,
     val isUser: Boolean,
     val content: String,
-    val providerLabel: String = "BrexSearch AI",
+    val providerLabel: String = "Brexzen Search AI",
     val isError: Boolean = false,
     val timestamp: Long = System.currentTimeMillis(),
 )

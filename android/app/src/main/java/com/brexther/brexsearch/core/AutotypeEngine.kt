@@ -40,9 +40,9 @@ object AutotypeEngine {
     val SLASH_COMMANDS = listOf(
         SlashCommandSpec("/shield", "Open Shield & Ad Blocker", "View blocked requests, filter rules & bypasses"),
         SlashCommandSpec("/manage", "Open Software Control Center", "Manage tabs, permissions, storage & scripts"),
-        SlashCommandSpec("/id", "Show BrexSearch Member ID Card", "Inspect, tilt & flip your holographic ID pass"),
+        SlashCommandSpec("/id", "Show Brexzen Member ID Card", "Inspect, tilt & flip your holographic ID pass"),
         SlashCommandSpec("/setup", "Reopen 4-Step Setup Guide", "Customize look, Shield, AI & ID card"),
-        SlashCommandSpec("/ai", "Open BrexSearch AI Assistant", "Summarize page or chat with Local/Cloud AI"),
+        SlashCommandSpec("/ai", "Open Brexzen AI Assistant", "Summarize page or chat with Local/Cloud AI"),
         SlashCommandSpec("/spaces", "Open OKLab Space Color Studio", "Switch space, dial 0-11 tint & custom colors"),
         SlashCommandSpec("/tabs", "Open Tab & Split Switcher", "View open tabs, sleep idle tabs & split panes"),
         SlashCommandSpec("/split", "Toggle Split View", "Open side-by-side / stacked pane browsing"),
@@ -221,7 +221,7 @@ object AutotypeEngine {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 1800
                 readTimeout = 2000
-                setRequestProperty("User-Agent", "BrexSearch/1.0.42 Android")
+                setRequestProperty("User-Agent", "BrexzenSearch/1.0.43 Android")
             }
             conn.inputStream.bufferedReader().use { reader ->
                 val raw = reader.readText()

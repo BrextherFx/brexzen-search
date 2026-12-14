@@ -282,10 +282,11 @@ impl AppState {
         self.emit(HostCommand::SyncChromeUi);
 
         let this = Arc::clone(self);
+        let prefer_lite = cfg!(all(feature = "lite-webview2", not(feature = "cef-engine")));
         tokio::spawn(async move {
             let outcome = this
                 .update_checker
-                .check_with_outcome(APP_VERSION, None)
+                .check_with_outcome_for_edition(APP_VERSION, None, prefer_lite)
                 .await;
             let now_label = chrono::Local::now().format("%H:%M").to_string();
             let auto_download_rel: Option<AppReleaseInfo> = {
@@ -299,7 +300,7 @@ impl AppState {
                         g.update_status = "up_to_date".to_string();
                         if manual {
                             g.transient_toast =
-                                Some(format!("BrexSearch {APP_VERSION} is up to date."));
+                                Some(format!("Brexzen Search {APP_VERSION} is up to date."));
                         }
                         None
                     }
@@ -338,7 +339,7 @@ impl AppState {
                             g.update_status = "available".to_string();
                             if manual {
                                 g.transient_toast =
-                                    Some(format!("Update available: BrexSearch v{new_ver}"));
+                                    Some(format!("Update available: Brexzen Search v{new_ver}"));
                             }
                         }
                         if should_pre_dl { Some(rel) } else { None }
@@ -364,7 +365,7 @@ impl AppState {
                         g.update_status = "ready".to_string();
                         g.update_error = None;
                         g.transient_toast = Some(format!(
-                            "BrexSearch v{} downloaded and ready to install.",
+                            "Brexzen Search v{} downloaded and ready to install.",
                             rel.version
                         ));
                     }
@@ -436,7 +437,7 @@ impl AppState {
                             g.update_status = "error".to_string();
                             g.update_error = Some(format!("Failed to launch installer: {e}"));
                             g.transient_toast =
-                                Some("Failed to launch BrexSearch installer.".into());
+                                Some("Failed to launch Brexzen Search installer.".into());
                             drop(g);
                             this.emit(HostCommand::SyncChromeUi);
                         } else {
@@ -629,8 +630,9 @@ impl AppState {
             }
         }
 
-        // Form autofill suggestion payload if fill_sign_ins enabled
-        if g.settings.fill_sign_ins {
+        // Form autofill suggestion payload if fill_sign_ins enabled (never in Private tabs or over plaintext HTTP)
+        let is_https = page_url.to_ascii_lowercase().starts_with("https://");
+        if g.settings.fill_sign_ins && !is_private && is_https && !host.is_empty() {
             let creds = self.vault.get_credentials_for_host(&host);
             if let Some(first) = creds.first() {
                 script.push_str(&format!(

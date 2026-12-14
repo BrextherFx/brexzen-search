@@ -177,7 +177,7 @@ export function ToastAndHoveredBubble() {
     <>
       {snapshot?.isFullscreen && (
         <div className="fullscreen-exit-pill" data-win-cutout="true">
-          <span>{activeHost || 'BrexSearch'} — To exit full screen, press</span>
+          <span>{activeHost || 'Brexzen Search'} — To exit full screen, press</span>
           <kbd className="kbd-pill">Esc</kbd>
         </div>
       )}
@@ -205,7 +205,7 @@ export function UpdateReadyBanner() {
     <div className="update-banner">
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
         <Sparkles size={13} />
-        BrexSearch {snapshot.latestRelease.version} ({snapshot.updateStatus})
+        Brexzen Search {snapshot.latestRelease.version} ({snapshot.updateStatus})
       </span>
       <div style={{ display: 'flex', gap: 6 }}>
         {snapshot.updateReadyToInstall || snapshot.updateStatus === 'available' ? (

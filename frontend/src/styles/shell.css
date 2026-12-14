@@ -580,8 +580,7 @@ html[data-look='light'] .high-contrast-tabs .tab-row {
   color: var(--text-primary);
 }
 
-.folder-head,
-.group-head {
+.folder-head {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -593,10 +592,103 @@ html[data-look='light'] .high-contrast-tabs .tab-row {
   color: var(--text-secondary);
 }
 
-.folder-head:hover,
-.group-head:hover {
+.folder-head:hover {
   background: var(--grey-hover);
   color: var(--text-primary);
+}
+
+.group-card {
+  margin: 4px 0;
+  padding: 5px 6px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.group-card:hover {
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.group-card.is-drag-over {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+html[data-look='light'] .group-card {
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.07);
+}
+
+html[data-look='light'] .group-card:hover {
+  background: rgba(15, 23, 42, 0.07);
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px 5px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.group-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+.group-hover-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.group-head:hover .group-hover-actions,
+.group-head:focus-within .group-hover-actions {
+  opacity: 1;
+}
+
+.group-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+}
+
+.group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 2px 1px 6px;
+}
+
+.group-subcard {
+  margin-top: 2px;
+  padding-left: 4px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .folder-children {
@@ -1538,21 +1630,23 @@ html[data-look='light'] .home-horizon-clean {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 52px;
-  height: 24px;
-  border-radius: 999px;
-  padding: 0 12px;
-  background: #ffffff;
-  color: #0b142c;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: -0.04em;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  padding: 0;
+  background: transparent;
+}
+
+.horizon-glass-logo {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: block;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.36));
 }
 
 html[data-look='light'] .horizon-clean-mark {
-  background: #0f172a;
-  color: #ffffff;
+  background: transparent;
 }
 
 .home-composer-card {

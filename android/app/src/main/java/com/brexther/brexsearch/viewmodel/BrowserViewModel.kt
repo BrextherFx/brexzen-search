@@ -1024,10 +1024,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 model = s.activeAiModel,
                 apiKey = key,
                 ollamaEndpoint = s.ollamaEndpoint,
-                prompt = "Reply with only: BrexSearch OK",
+                prompt = "Reply with only: Brexzen OK",
                 pageTitle = "Diagnostics",
                 pageUrl = "brex://diagnostics",
-                pageText = "Connectivity check for BrexSearch Android AI Vault.",
+                pageText = "Connectivity check for Brexzen Search Android AI Vault.",
             )
             _uiState.update {
                 it.copy(
@@ -1230,7 +1230,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val ready = _uiState.value.updateState as? UpdateState.ReadyToInstall ?: return
         val started = AppUpdateManager.launchApkInstaller(context, File(ready.apkFilePath))
         if (!started) {
-            showToast("Allow 'Install unknown apps' for BrexSearch, then tap Install Update")
+            showToast("Allow 'Install unknown apps' for Brexzen Search, then tap Install Update")
         }
     }
 }

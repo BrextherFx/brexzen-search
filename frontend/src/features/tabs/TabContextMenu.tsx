@@ -22,8 +22,8 @@ export function TabContextMenu() {
   const tab = snapshot.tabs.find((t) => t.id === contextMenu.tabId);
   if (!tab) return null;
 
-  const left = Math.min(window.innerWidth - 230, contextMenu.x);
-  const top = Math.min(window.innerHeight - 360, contextMenu.y);
+  const left = Math.max(8, Math.min(window.innerWidth - 236, contextMenu.x));
+  const top = Math.max(8, Math.min(window.innerHeight - 380, contextMenu.y));
 
   const act = (payload: Record<string, unknown>) => {
     postToHost(payload);
@@ -136,7 +136,7 @@ export function TabContextMenu() {
             onClick={() =>
               act({
                 type: 'create_group',
-                name: 'New Group',
+                name: '',
                 colourHex: '#6366F1',
                 tabIds: [tab.id],
               })
@@ -144,6 +144,20 @@ export function TabContextMenu() {
           >
             Add to New Group
           </button>
+          {tab.groupId && (
+            <button
+              className="context-menu-item"
+              onClick={() =>
+                act({
+                  type: 'move_tab_to_group',
+                  tabId: tab.id,
+                  groupId: null,
+                })
+              }
+            >
+              Remove from Group
+            </button>
+          )}
 
           {snapshot.spaces.length > 1 && (
             <div style={{ borderTop: '1px solid var(--grey-hairline)', marginTop: 4, paddingTop: 4 }}>

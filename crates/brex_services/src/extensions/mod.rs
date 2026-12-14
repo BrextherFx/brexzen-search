@@ -40,7 +40,7 @@ impl ExtensionService {
         let raw = fs::read_to_string(&manifest_path)?;
         let root: Value = serde_json::from_str(&raw)?;
         if root.get("theme").is_some() {
-            bail!("Chrome themes aren't supported in BrexSearch. Colour a space from its menu instead.");
+            bail!("Chrome themes aren't supported in Brexzen Search. Colour a space from its menu instead.");
         }
 
         let folder_name = folder_path

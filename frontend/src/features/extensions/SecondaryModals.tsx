@@ -241,7 +241,7 @@ export function SiteControlModal() {
         </div>
         <div className="modal-body">
           <div className="setting-row">
-            <span>BrexSearch Shield Tracker Blocker</span>
+            <span>Brexzen Shield Tracker Blocker</span>
             <button
               className={`btn btn-sm ${!shieldPaused ? 'btn-primary' : ''}`}
               onClick={() => postToHost({ type: 'toggle_shield_host', host })}
@@ -440,7 +440,7 @@ export function QuitConfirmModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ fontWeight: 700 }}>Sure you want to quit BrexSearch?</span>
+          <span style={{ fontWeight: 700 }}>Sure you want to quit Brexzen Search?</span>
         </div>
         <div className="modal-body">
           <p style={{ color: 'var(--text-secondary)' }}>
@@ -454,7 +454,7 @@ export function QuitConfirmModal() {
               className="btn btn-danger"
               onClick={() => postToHost({ type: 'quit_confirmed' })}
             >
-              Quit BrexSearch
+              Quit Brexzen Search
             </button>
           </div>
         </div>

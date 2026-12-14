@@ -314,8 +314,8 @@ export function SettingsPage() {
                         <div style={{ fontWeight: 500 }}>Default Browser Status</div>
                         <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                           {snapshot.isDefaultBrowser
-                            ? 'BrexSearch is your default HTTPS browser.'
-                            : 'Set BrexSearch as default in Windows Settings.'}
+                            ? 'Brexzen Search is your default HTTPS browser.'
+                            : 'Set Brexzen Search as default in Windows Settings.'}
                         </div>
                       </div>
                       <button
@@ -329,7 +329,7 @@ export function SettingsPage() {
                     <div className="setting-row">
                       <div>
                         <div style={{ fontWeight: 500 }}>
-                          BrexSearch {snapshot.version} (Chromium CEF)
+                          Brexzen Search {snapshot.version} (Chromium CEF)
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                           Status: {snapshot.updateStatus}
@@ -380,7 +380,7 @@ export function SettingsPage() {
                         <div style={{ fontWeight: 600 }}>
                           {s.memberFirstName
                             ? `${s.memberFirstName} · ${s.memberRole || 'Browser Member'}`
-                            : 'No BrexSearch Member ID minted yet'}
+                            : 'No Brexzen Search Member ID minted yet'}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                           {s.memberFirstName
@@ -856,7 +856,7 @@ export function SettingsPage() {
                   <div className="settings-group-label">Shield &amp; Network Proxy</div>
                   <div className="card-section">
                     <SettingToggle
-                      label="BrexSearch Shield (block ad/tracker domains)"
+                      label="Brexzen Shield (block ad/tracker domains)"
                       value={s.shieldEnabled}
                       settingKey="shieldEnabled"
                     />
@@ -996,7 +996,7 @@ export function SettingsPage() {
                 <div className="settings-group-label">AI Provider, Model &amp; Encrypted Vault</div>
                 <div className="card-section">
                   <SettingToggle
-                    label="Enable BrexSearch AI Assistant"
+                    label="Enable Brexzen AI Assistant"
                     hint="Show AI Assistant toggle in Sidebar and Top Bar to chat with any webpage"
                     value={s.aiEnabled}
                     settingKey="aiEnabled"
@@ -1368,11 +1368,11 @@ export function SettingsPage() {
 
             {activeSec === 'about' && (
               <div className="settings-group">
-                <div className="settings-group-label">About BrexSearch</div>
+                <div className="settings-group-label">About Brexzen Search</div>
                 <div className="card-section">
                   <div className="setting-row">
                     <div>
-                      <div style={{ fontWeight: 600 }}>BrexSearch {snapshot.version}</div>
+                      <div style={{ fontWeight: 600 }}>Brexzen Search {snapshot.version}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                         Standalone Chromium CEF + Rust / Win32 + React Shell
                       </div>

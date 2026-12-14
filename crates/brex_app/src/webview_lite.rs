@@ -62,16 +62,16 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetWindow, IsWindowVisible, MessageBoxW, SetForegroundWindow, SetWindowPos,
-    ShowWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, MB_ICONERROR, MB_OK, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW,
+    DestroyWindow, GetWindow, IsIconic, IsWindowVisible, MessageBoxW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, MB_ICONERROR, MB_OK,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
 use crate::bridge::{AppState, HostCommand, PaneBoundsSpec, RectSpec, WindowCmd};
 use crate::ui::{resolve_frontend_asset, SEARCH_ICON_PNG};
 use crate::win32::{
     apply_dwm_appearance, create_popup_window, drag_move_window, drag_resize_window,
-    get_client_size, get_window_rect_tuple, toggle_fullscreen, WindowEvent,
+    force_redraw_tree, get_client_size, get_window_rect_tuple, toggle_fullscreen, WindowEvent,
 };
 
 struct TabWebView {
@@ -269,14 +269,14 @@ impl WebViewHost {
 
     fn show_webview2_missing_dialog(hwnd: HWND, detail: &str) {
         let body = format!(
-            "BrexSearch requires the Microsoft Edge WebView2 Evergreen Runtime to display web pages.\n\n{detail}\n\nInstall it from:\nhttps://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+            "Brexzen Search requires the Microsoft Edge WebView2 Evergreen Runtime to display web pages.\n\n{detail}\n\nInstall it from:\nhttps://developer.microsoft.com/en-us/microsoft-edge/webview2/"
         );
         let w_body = HSTRING::from(&body);
         unsafe {
             let _ = MessageBoxW(
                 Some(hwnd),
                 PCWSTR(w_body.as_ptr()),
-                w!("BrexSearch — WebView2 Runtime Required"),
+                w!("Brexzen Search — WebView2 Runtime Required"),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -362,6 +362,16 @@ impl WebViewHost {
             let _ = wv.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args_opt| {
                     let Some(args) = args_opt else { return Ok(()); };
+                    let mut src_raw = PWSTR::null();
+                    let src_ok = args
+                        .Source(&mut src_raw)
+                        .ok()
+                        .map(|_| take_pwstr(src_raw))
+                        .map(|u| u.starts_with("https://brex.internal/"))
+                        .unwrap_or(false);
+                    if !src_ok {
+                        return Ok(());
+                    }
                     let mut msg_raw = PWSTR::null();
                     if args.TryGetWebMessageAsString(&mut msg_raw).is_ok() {
                         let text = take_pwstr(msg_raw);
@@ -486,6 +496,64 @@ impl WebViewHost {
         if max_changed {
             self.app.emit(HostCommand::SyncChromeUi);
         }
+    }
+
+    pub fn on_minimized(&mut self) {
+        if let Some(ref ctrl) = self.chrome_ctrl {
+            unsafe {
+                let _ = ctrl.SetIsVisible(false);
+            }
+        }
+        for tw in self.tabs.values() {
+            unsafe {
+                let _ = tw.ctrl.SetIsVisible(false);
+            }
+        }
+        if let Some(ref ctrl) = self.peek_aux.ctrl {
+            unsafe {
+                let _ = ctrl.SetIsVisible(false);
+            }
+        }
+        if let Some(ref ctrl) = self.side_panel_aux.ctrl {
+            unsafe {
+                let _ = ctrl.SetIsVisible(false);
+            }
+        }
+    }
+
+    pub fn on_restored(&mut self, width: i32, height: i32, maximized: bool) {
+        let (look, glass, style) = {
+            let mut g = self.app.inner.write().unwrap();
+            g.is_maximized = maximized;
+            (g.settings.look, g.settings.glass_enabled, g.settings.glass_style)
+        };
+        apply_dwm_appearance(self.hwnd_main, look, glass, style);
+        if let Some(ref ctrl) = self.chrome_ctrl {
+            unsafe {
+                let _ = ctrl.SetIsVisible(true);
+                let _ = ctrl.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: (width - 1).max(1),
+                    bottom: height.max(1),
+                });
+                let _ = ctrl.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: width.max(1),
+                    bottom: height.max(1),
+                });
+                let _ = ctrl.NotifyParentWindowPositionChanged();
+            }
+        }
+        for tw in self.tabs.values() {
+            unsafe {
+                let _ = tw.ctrl.NotifyParentWindowPositionChanged();
+            }
+        }
+        force_redraw_tree(self.hwnd_main);
+        self.app.emit_layout_sync();
+        self.app.emit(HostCommand::SyncChromeUi);
     }
 
     pub fn push_chrome_state(&self) {
@@ -930,7 +998,11 @@ impl WebViewHost {
                         }
                     } else {
                         unsafe {
-                            let _ = ShowWindow(self.hwnd_main, SW_SHOW);
+                            if IsIconic(self.hwnd_main).as_bool() {
+                                let _ = ShowWindow(self.hwnd_main, SW_RESTORE);
+                            } else {
+                                let _ = ShowWindow(self.hwnd_main, SW_SHOW);
+                            }
                             let _ = SetForegroundWindow(self.hwnd_main);
                         }
                     }
@@ -1498,6 +1570,9 @@ impl WebViewHost {
                                 }
                             }
                             if let Some(t) = app_src.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                if t.url != u {
+                                    t.is_reader_mode = false;
+                                }
                                 t.url = u;
                             }
                             app_src.emit(HostCommand::SyncChromeUi);
@@ -1810,7 +1885,7 @@ impl WebViewHost {
                 &mut tok,
             );
 
-            // DownloadStarting -> BrexSearch Download Popover & Folder Routing
+            // DownloadStarting -> Brexzen Search Download Popover & Folder Routing
             if let Ok(wv4) = wv.cast::<ICoreWebView2_4>() {
                 let app_dl = Arc::clone(&app);
                 let _ = wv4.add_DownloadStarting(
@@ -2553,7 +2628,7 @@ impl WebViewHost {
         }
         self.open_auxiliary_window(
             "https://brex.internal/index.html?mode=launcher".to_string(),
-            "BrexSearch Launcher".to_string(),
+            "Brexzen Search Launcher".to_string(),
             true,
             true,
         );
@@ -2614,6 +2689,8 @@ impl WebViewHost {
             (true, false, false, 0x09) => { app.execute_command("tabs.recent"); true } // Ctrl+Tab
             (true, false, false, 0x22) => { app.execute_command("tabs.next"); true } // Ctrl+PgDn
             (true, false, false, 0x21) => { app.execute_command("tabs.previous"); true } // Ctrl+PgUp
+            (true, true, false, 0x45) => { app.execute_command("view.reader"); true } // Ctrl+Shift+E
+            (true, false, true, 0x52) => { app.execute_command("view.reader"); true } // Ctrl+Alt+R
             (true, true, false, 0x44) => { app.execute_command("view.dusk"); true } // Ctrl+Shift+D
             (true, true, false, 0x41) => { app.execute_command("view.ask"); true } // Ctrl+Shift+A
             (true, true, false, 0x50) => { app.execute_command("view.float"); true } // Ctrl+Shift+P

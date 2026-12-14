@@ -86,6 +86,12 @@ class WebViewHostManager(
                 setSupportZoom(true)
                 mediaPlaybackRequiresUserGesture = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                allowFileAccess = false
+                allowContentAccess = false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
             }
 
             setDownloadListener { url, ua, disposition, mime, contentLength ->
@@ -126,7 +132,11 @@ class WebViewHostManager(
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val raw = request?.url?.toString() ?: return false
-                    if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+                    val low = raw.lowercase()
+                    if (low.startsWith("file:") || low.startsWith("content:") || low.startsWith("javascript:") || low.startsWith("data:")) {
+                        return true
+                    }
+                    if (!low.startsWith("http://") && !low.startsWith("https://")) {
                         return false
                     }
                     val s = callbacks.getSettings()
@@ -221,7 +231,8 @@ class WebViewHostManager(
         }
 
         val matchingScripts = callbacks.getUserscripts().filter { sc ->
-            sc.enabled && (sc.matchPattern == "*" || host.contains(sc.matchPattern, ignoreCase = true))
+            val p = sc.matchPattern.trim()
+            sc.enabled && (p == "*" || host.equals(p, ignoreCase = true) || host.endsWith(".${p.lowercase()}", ignoreCase = true))
         }
         matchingScripts.forEach { if (it.cssCode.isNotBlank()) cssParts += it.cssCode }
 

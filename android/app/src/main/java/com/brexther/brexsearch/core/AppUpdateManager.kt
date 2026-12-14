@@ -50,8 +50,15 @@ data class ApkAssetChoice(
 )
 
 object AppUpdateManager {
-    const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/BrextherFx/brexsearch/releases/latest"
-    const val RELEASES_PAGE_URL = "https://github.com/BrextherFx/brexsearch/releases/latest"
+    const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/BrextherFx/brexzen-search/releases/latest"
+    const val RELEASES_PAGE_URL = "https://github.com/BrextherFx/brexzen-search/releases/latest"
+
+    fun isTrustedDownloadUrl(rawUrl: String): Boolean {
+        val parsed = runCatching { URL(rawUrl.trim()) }.getOrNull() ?: return false
+        if (!parsed.protocol.equals("https", ignoreCase = true)) return false
+        val host = parsed.host.orEmpty().lowercase()
+        return host == "github.com" || host.endsWith(".github.com") || host == "githubusercontent.com" || host.endsWith(".githubusercontent.com")
+    }
 
     fun parseVersionParts(raw: String): List<Int> {
         val cleaned = raw.trim()
@@ -132,7 +139,7 @@ object AppUpdateManager {
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "BrexSearch/$currentVersion Android")
+                setRequestProperty("User-Agent", "BrexzenSearch/$currentVersion Android")
             }
             try {
                 val code = conn.responseCode
@@ -166,8 +173,9 @@ object AppUpdateManager {
                 ReleaseUpdateInfo(
                     versionName = remoteVersion,
                     tagName = tagName,
-                    releaseNotes = root.optString("body").trim().ifBlank { "BrexSearch $tagName includes stability fixes and improvements." },
-                    apkDownloadUrl = apkAsset.downloadUrl,
+                    releaseNotes = root.optString("body").trim().ifBlank { "Brexzen Search $tagName includes stability fixes and improvements." },
+                    apkDownloadUrl = apkAsset.downloadUrl.takeIf { isTrustedDownloadUrl(it) }
+                        ?: throw SecurityException("Blocked untrusted release APK URL"),
                     apkAssetName = apkAsset.name,
                     apkSizeBytes = apkAsset.sizeBytes,
                     expectedSha256 = expectedSha,
@@ -180,12 +188,13 @@ object AppUpdateManager {
     }
 
     private fun fetchChecksumForAsset(checksumUrl: String, assetName: String, currentVersion: String): String? {
+        if (!isTrustedDownloadUrl(checksumUrl)) return null
         return runCatching {
             val conn = (URL(checksumUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
                 readTimeout = 5000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "BrexSearch/$currentVersion Android")
+                setRequestProperty("User-Agent", "BrexzenSearch/$currentVersion Android")
             }
             try {
                 if (conn.responseCode in 200..299) {
@@ -205,6 +214,9 @@ object AppUpdateManager {
         onProgress: (progress: Float, bytesDownloaded: Long, totalBytes: Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!isTrustedDownloadUrl(info.apkDownloadUrl)) {
+                throw SecurityException("Blocked untrusted APK download host")
+            }
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             updatesDir.listFiles()?.forEach { old ->
                 if (old.name != info.apkAssetName) old.delete()
@@ -217,7 +229,7 @@ object AppUpdateManager {
                 connectTimeout = 10000
                 readTimeout = 20000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "BrexSearch/$currentVersion Android")
+                setRequestProperty("User-Agent", "BrexzenSearch/$currentVersion Android")
             }
             try {
                 val code = conn.responseCode

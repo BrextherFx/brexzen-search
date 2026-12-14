@@ -148,3 +148,38 @@ fn suggester_extensions_and_version_cmp() {
 
     let _ = std::fs::remove_dir_all(ext_dir);
 }
+
+#[test]
+fn update_checker_edition_selection_and_security_guards() {
+    let dual_release = serde_json::json!({
+        "tag_name": "v1.0.43",
+        "assets": [
+            { "name": "CHECKSUMS.txt", "browser_download_url": "https://github.com/BrextherFx/brexzen-search/releases/download/v1.0.43/CHECKSUMS.txt" },
+            { "name": "BrexzenSearchLiteSetup-1.0.43-win-x64.exe", "browser_download_url": "https://github.com/BrextherFx/brexzen-search/releases/download/v1.0.43/BrexzenSearchLiteSetup-1.0.43-win-x64.exe" },
+            { "name": "BrexzenSearchSetup-1.0.43-win-x64.exe", "browser_download_url": "https://github.com/BrextherFx/brexzen-search/releases/download/v1.0.43/BrexzenSearchSetup-1.0.43-win-x64.exe" }
+        ]
+    });
+    let cef_pick = UpdateChecker::parse_release_json_for_edition(&dual_release, "1.0.42", false)
+        .unwrap()
+        .expect("cef release");
+    assert_eq!(cef_pick.asset_name.as_deref(), Some("BrexzenSearchSetup-1.0.43-win-x64.exe"));
+
+    let lite_pick = UpdateChecker::parse_release_json_for_edition(&dual_release, "1.0.42", true)
+        .unwrap()
+        .expect("lite release");
+    assert_eq!(lite_pick.asset_name.as_deref(), Some("BrexzenSearchLiteSetup-1.0.43-win-x64.exe"));
+
+    assert!(UpdateChecker::is_trusted_release_url("https://github.com/BrextherFx/brexzen-search/releases/latest"));
+    assert!(UpdateChecker::is_trusted_release_url("https://objects.githubusercontent.com/pkg.exe"));
+    assert!(!UpdateChecker::is_trusted_release_url("http://github.com/BrextherFx/brexzen-search"));
+    assert!(!UpdateChecker::is_trusted_release_url("https://evil.example/payload.exe"));
+
+    assert_eq!(
+        AiClient::get_endpoint_base(AiProviderKind::Local, Some("file:///etc/passwd")),
+        "http://127.0.0.1:8090/v1/"
+    );
+    assert_eq!(
+        AiClient::get_endpoint_base(AiProviderKind::Local, Some("http://127.0.0.1:11434/v1")),
+        "http://127.0.0.1:11434/v1"
+    );
+}

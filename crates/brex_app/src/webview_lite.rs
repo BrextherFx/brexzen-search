@@ -63,8 +63,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ME
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetWindow, IsIconic, IsWindowVisible, MessageBoxW, SetForegroundWindow,
-    SetWindowPos, ShowWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, MB_ICONERROR, MB_OK,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SetWindowPos, ShowWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP, MB_ICONERROR, MB_OK,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
+    SW_SHOW,
 };
 
 use crate::bridge::{AppState, HostCommand, PaneBoundsSpec, RectSpec, WindowCmd};
@@ -598,6 +599,17 @@ impl WebViewHost {
     pub fn on_restore_settle(&mut self, phase: u8) {
         if unsafe { IsIconic(self.hwnd_main).as_bool() } {
             return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd_main,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            );
         }
         let (w, h) = get_client_size(self.hwnd_main);
         if w < 180 || h < 80 {

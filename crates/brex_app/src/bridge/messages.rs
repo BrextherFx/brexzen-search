@@ -241,8 +241,49 @@ impl AppState {
         match msg_type {
             // Messages from Chrome Shell UI:
             "ui_ready" => {
+                let startup_tabs: Vec<(Uuid, Uuid, Uuid, String, bool)> = {
+                    let mut g = self.inner.write().unwrap();
+                    let pid = g.active_profile_id;
+                    let active_id = g.active_tab_id.or_else(|| {
+                        let sid = g.active_space_id;
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.space_id == sid)
+                            .map(|t| t.id)
+                    });
+                    let split_id = active_id.and_then(|aid| {
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == aid)
+                            .and_then(|t| t.split_id)
+                    });
+                    let mut loads = Vec::new();
+                    for t in &mut g.snapshot.tabs {
+                        let is_target = Some(t.id) == active_id
+                            || (split_id.is_some() && t.split_id == split_id);
+                        let trimmed = t.url.trim();
+                        if is_target && !trimmed.is_empty() && !trimmed.starts_with("brex://newtab")
+                        {
+                            t.is_sleeping = false;
+                            loads.push((t.id, t.space_id, pid, t.url.clone(), t.is_private));
+                        }
+                    }
+                    loads
+                };
                 self.emit_layout_sync();
                 self.emit(HostCommand::SyncChromeUi);
+                for (tab_id, space_id, profile_id, url, is_private) in startup_tabs {
+                    self.emit(HostCommand::EnsureTabLoaded {
+                        tab_id,
+                        space_id,
+                        profile_id,
+                        url,
+                        is_private,
+                        reload_from_origin: false,
+                    });
+                }
             }
             "set_layout_geometry" => {
                 let mut g = self.inner.write().unwrap();

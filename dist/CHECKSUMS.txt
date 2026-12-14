@@ -1,5 +1,5 @@
-595ae434beb2ccc36c615d83895c0bfc1b6f024fee80050f3b65d82487c0149a  BrexzenSearchLiteSetup-1.0.44-win-x64.exe
-4011967dff68fb1f7f93f4a84286e551ae30d6b669aee70e603d4e4c7df22785  BrexzenSearchLite-1.0.44-win-x64-portable.zip
-ecaa5b3e3e7a32ee08895e138caaa3980ea083ce0043f60055ff55248e2a4030  BrexzenSearchSetup-1.0.44-win-x64.exe
-9f5b263052faaeb2dd05beaa5d5c7755be03faaca3818fe8a00c2a329671584c  BrexzenSearch-1.0.44-win-x64-portable.zip
-89210bec04950ca017c7541482877b43ae5de1d72a9d18e9b54cbf07875b021d  BrexzenSearch-Android-1.0.44.apk
+7b146c03e57cf9680a94a242657ec0deaafeb9b021d082e527e2840443e972bf  BrexzenSearchSetup-1.0.45-win-x64.exe
+ece17f2ac82ac1f6bc98f1e13a8df62d74aa8c0c3bb01860e6af60deb4046291  BrexzenSearch-1.0.45-win-x64-portable.zip
+7fc278fa5311cda388c0d8386538c75e16262d0d637fa26588b461f634df1b0f  BrexzenSearchLiteSetup-1.0.45-win-x64.exe
+ceaa3c309d3e24aef3bce53a01ff9494f9fadc926bf222c0062cc23169810c08  BrexzenSearchLite-1.0.45-win-x64-portable.zip
+dea360591fa3e50e49e9e62ca66efd98db0f622f40bfc15f4be9a92ed4846f03  BrexzenSearch-Android-1.0.45.apk

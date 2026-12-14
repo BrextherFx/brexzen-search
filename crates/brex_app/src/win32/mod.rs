@@ -11,9 +11,10 @@ use windows::Win32::Graphics::Dwm::{
     DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, MonitorFromWindow, RedrawWindow,
-    ScreenToClient, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, RDW_ALLCHILDREN, RDW_ERASE,
-    RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
+    CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, MonitorFromPoint, MonitorFromRect,
+    MonitorFromWindow, RedrawWindow, ScreenToClient, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME,
+    RDW_INVALIDATE, RDW_UPDATENOW,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
@@ -28,16 +29,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, LoadCursorW, LoadIconW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     TranslateMessage, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, GWL_STYLE, HICON, HTBOTTOM,
-    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR,
-    MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SC_MAXIMIZE, SC_RESTORE, SM_CXFRAME, SM_CXICON,
-    SM_CXPADDEDBORDER, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYFRAME, SM_CYICON, SM_CYSMICON,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT,
-    WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_SETICON, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HWND_NOTOPMOST, HWND_TOP,
+    HWND_TOPMOST, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON,
+    LR_DEFAULTCOLOR, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SC_MAXIMIZE, SC_RESTORE, SM_CXFRAME,
+    SM_CXICON, SM_CXPADDEDBORDER, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYFRAME, SM_CYICON,
+    SM_CYSMICON, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MAXIMIZE,
+    SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE,
+    WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOVE,
+    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETICON, WM_SIZE, WM_SYSCOMMAND, WM_TIMER,
+    WNDCLASSEXW, WPF_RESTORETOMAXIMIZED, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 
 pub const WM_APP_WAKE: u32 = WM_APP + 10;
@@ -481,12 +483,56 @@ pub fn is_window_zoomed(hwnd: HWND) -> bool {
     unsafe { IsZoomed(hwnd).as_bool() }
 }
 
+fn primary_centered_rect(pref_w: i32, pref_h: i32, max: bool) -> (i32, i32, i32, i32, bool) {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let work = mi.rcWork;
+            let work_w = (work.right - work.left).max(640);
+            let work_h = (work.bottom - work.top).max(480);
+            let w = pref_w.clamp(480, work_w);
+            let h = pref_h.clamp(320, work_h);
+            let x = work.left + ((work_w - w) / 2).max(0);
+            let y = work.top + ((work_h - h) / 2).max(0);
+            return (x, y, w, h, max);
+        }
+    }
+    (80, 60, pref_w.clamp(480, 1920), pref_h.clamp(320, 1080), max)
+}
+
 pub fn get_window_rect_tuple(hwnd: HWND) -> (i32, i32, i32, i32, bool) {
     let mut r = RECT::default();
     unsafe {
         let _ = GetWindowRect(hwnd, &mut r);
+        let rw = r.right - r.left;
+        let rh = r.bottom - r.top;
+        // Minimized HWNDs sit at (-32000, -32000) with a 160x28 taskbar proxy rect.
+        // Read WINDOWPLACEMENT.rcNormalPosition + WPF_RESTORETOMAXIMIZED instead of saving offscreen coords.
+        if IsIconic(hwnd).as_bool() || r.left <= -30000 || r.top <= -30000 || rw < 480 || rh < 320 {
+            let mut wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let restore_max = if GetWindowPlacement(hwnd, &mut wp).is_ok() {
+                let np = wp.rcNormalPosition;
+                let nw = np.right - np.left;
+                let nh = np.bottom - np.top;
+                let was_max = IsZoomed(hwnd).as_bool() || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
+                if np.left > -30000 && np.top > -30000 && nw >= 480 && nh >= 320 {
+                    return clamp_window_rect((np.left, np.top, nw, nh, was_max));
+                }
+                was_max
+            } else {
+                IsZoomed(hwnd).as_bool()
+            };
+            return primary_centered_rect(1320, 860, restore_max);
+        }
         let max = IsZoomed(hwnd).as_bool();
-        (r.left, r.top, (r.right - r.left).max(280), (r.bottom - r.top).max(200), max)
+        (r.left, r.top, rw.max(480), rh.max(320), max)
     }
 }
 
@@ -502,17 +548,32 @@ pub fn run_message_loop() {
 
 pub fn clamp_window_rect(rect: (i32, i32, i32, i32, bool)) -> (i32, i32, i32, i32, bool) {
     let (x, y, w, h, max) = rect;
-    let w = w.clamp(280, 7680);
-    let h = h.clamp(200, 4320);
     if x == CW_USEDEFAULT || y == CW_USEDEFAULT {
-        return (CW_USEDEFAULT, CW_USEDEFAULT, w, h, max);
+        let safe_w = if w < 480 { 1320 } else { w.clamp(480, 7680) };
+        let safe_h = if h < 320 { 860 } else { h.clamp(320, 4320) };
+        return (CW_USEDEFAULT, CW_USEDEFAULT, safe_w, safe_h, max);
+    }
+    if x <= -30000 || y <= -30000 || w < 480 || h < 320 {
+        return primary_centered_rect(1320, 860, max);
+    }
+    let w = w.clamp(480, 7680);
+    let h = h.clamp(320, 4320);
+    let target = RECT {
+        left: x,
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    };
+    let on_monitor = unsafe { !MonitorFromRect(&target, MONITOR_DEFAULTTONULL).is_invalid() };
+    if !on_monitor {
+        return primary_centered_rect(w, h, max);
     }
     let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
     let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
     let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1280);
     let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(720);
-    let cx = x.clamp(vx, vx + vw - 160);
-    let cy = y.clamp(vy, vy + vh - 120);
+    let cx = x.clamp(vx - 16, vx + vw - 160);
+    let cy = y.clamp(vy - 16, vy + vh - 120);
     (cx, cy, w, h, max)
 }
 
@@ -538,16 +599,37 @@ unsafe extern "system" fn main_wnd_proc(
         WM_NCCALCSIZE => {
             if ud.borderless_frame && wparam.0 != 0 {
                 let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                let proposed = params.rgrc[0];
+                let pw = proposed.right - proposed.left;
+                let ph = proposed.bottom - proposed.top;
+                // Never overwrite client rect while iconic or when DefWindowProcW is still
+                // transitioning from minimized (-32000, -32000), or MonitorFromWindow/rcWork
+                // can shift the client origin onto an adjacent monitor!
+                if IsIconic(hwnd).as_bool()
+                    || proposed.left <= -30000
+                    || proposed.top <= -30000
+                    || pw < 180
+                    || ph < 80
+                {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                }
                 if IsZoomed(hwnd).as_bool() {
-                    let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    let mon = MonitorFromRect(&proposed, MONITOR_DEFAULTTONEAREST);
                     let mut mi = MONITORINFO {
                         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                         ..Default::default()
                     };
                     if GetMonitorInfoW(mon, &mut mi).as_bool() {
-                        params.rgrc[0] = mi.rcWork;
+                        let work = mi.rcWork;
+                        let intersects = work.left < proposed.right
+                            && work.right > proposed.left
+                            && work.top < proposed.bottom
+                            && work.bottom > proposed.top;
+                        if intersects {
+                            params.rgrc[0] = work;
+                        }
                     }
-                } else if !ud.is_fullscreen && !ud.is_popup && !IsIconic(hwnd).as_bool() {
+                } else if !ud.is_fullscreen && !ud.is_popup {
                     // Preserve invisible Win11 exterior resize borders (left, right, bottom)
                     // so dragging any edge works even when Chromium child panes fill the client rect.
                     let dpi = GetDpiForWindow(hwnd).max(96);
@@ -694,6 +776,17 @@ unsafe extern "system" fn main_wnd_proc(
                 if !IsIconic(hwnd).as_bool() {
                     ud.is_minimized = false;
                     ud.needs_activate_settle = false;
+                    // Recompute WM_NCCALCSIZE against the finalized onscreen window rect and bring to front.
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                    );
+                    let _ = SetForegroundWindow(hwnd);
                     let (w, h) = get_client_size(hwnd);
                     if w >= 180 && h >= 80 {
                         let maximized = IsZoomed(hwnd).as_bool();
@@ -770,5 +863,30 @@ unsafe extern "system" fn main_wnd_proc(
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_window_rect;
+
+    #[test]
+    fn clamp_recovers_minimized_and_corrupted_rects() {
+        let (x, y, w, h, max) = clamp_window_rect((-32000, -32000, 280, 200, false));
+        assert!(x > -30000 && y > -30000, "offscreen coord not recovered: ({x}, {y})");
+        assert!(w >= 480 && h >= 320, "tiny proxy rect not recovered: {w}x{h}");
+        assert!(!max);
+
+        let (x2, y2, w2, h2, max2) = clamp_window_rect((-1920, 0, 280, 200, true));
+        assert!(x2 >= 0 && y2 >= 0, "tiny secondary monitor proxy should recenter to primary");
+        assert!(w2 >= 480 && h2 >= 320);
+        assert!(max2);
+    }
+
+    #[test]
+    fn clamp_recovers_completely_detached_monitor_rect() {
+        let (x, y, w, h, _) = clamp_window_rect((45000, 45000, 1200, 800, false));
+        assert!(x < 10000 && y < 10000);
+        assert_eq!((w, h), (1200, 800));
     }
 }

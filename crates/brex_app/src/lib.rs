@@ -179,7 +179,8 @@ pub extern "system" fn RunWinMain(
         });
     }
 
-    ensure_app_dir_sandbox_acl();
+    let cef_data_dir = app.data_manager.root_path.join("CefData");
+    ensure_app_dir_sandbox_acl(&cef_data_dir);
 
     let smoke_debug_port = if has_smoke
         && cli_args.iter().any(|a| a.starts_with("--smoke-data-dir="))
@@ -198,7 +199,7 @@ pub extern "system" fn RunWinMain(
     let cef_rt_cfg = {
         let g = app.inner.read().unwrap();
         CefRuntimeConfig {
-            root_cache_path: app.data_manager.root_path.join("CefData"),
+            root_cache_path: cef_data_dir,
             log_file: Some(app.data_manager.root_path.join("chromium.log")),
             browser_subprocess_path: None,
             enable_sandbox: !sandbox_info.is_null(),
@@ -212,11 +213,13 @@ pub extern "system" fn RunWinMain(
     };
 
     if let Err(err) = initialize_browser_process(&cef_rt_cfg, &mut cef_app, sb_opt) {
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let log_dir = std::path::PathBuf::from(local).join("BrexSearch");
-            let _ = std::fs::create_dir_all(&log_dir);
-            let _ = std::fs::write(log_dir.join("cef_init_error.log"), format!("{err}\n"));
+        if !has_smoke && rt.block_on(SingleInstancePipe::try_forward_to_existing(&cli_args, None)) {
+            unsafe { CoUninitialize(); }
+            return 0;
         }
+        let log_dir = app.data_manager.root_path.clone();
+        let _ = std::fs::create_dir_all(&log_dir);
+        let _ = std::fs::write(log_dir.join("cef_init_error.log"), format!("{err}\n"));
         unsafe { CoUninitialize(); }
         return 1;
     }
@@ -610,41 +613,65 @@ pub extern "system" fn RunWinMain(
     0
 }
 
-fn ensure_app_dir_sandbox_acl() {
+fn ensure_app_dir_sandbox_acl(cef_data_dir: &std::path::Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let Some(app_dir) = exe.parent() else {
-        return;
-    };
-    let Ok(acl_out) = std::process::Command::new("icacls")
-        .arg(&exe)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(app_dir) = exe.parent() {
+            if let Ok(acl_out) = std::process::Command::new("icacls")
+                .arg(&exe)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                let text = String::from_utf8_lossy(&acl_out.stdout);
+                let has_app_pkg = text.contains("ALL APPLICATION PACKAGES:");
+                let has_lpac = text.contains("ALL RESTRICTED APPLICATION PACKAGES:");
+                if !has_app_pkg || !has_lpac {
+                    let _ = std::process::Command::new("icacls")
+                        .arg(app_dir)
+                        .args([
+                            "/grant",
+                            "*S-1-15-2-1:(OI)(CI)(RX)",
+                            "/grant",
+                            "*S-1-15-2-2:(OI)(CI)(RX)",
+                            "/grant",
+                            "*S-1-5-32-545:(OI)(CI)(RX)",
+                            "/T",
+                            "/Q",
+                        ])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status();
+                }
+            }
+        }
+    }
+
+    // Chromium LPAC network/storage utility processes need read/modify access under CefData
+    // when launched under a normal Medium-IL token.
+    let _ = std::fs::create_dir_all(cef_data_dir);
+    if let Ok(acl_out) = std::process::Command::new("icacls")
+        .arg(cef_data_dir)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-    else {
-        return;
-    };
-    let text = String::from_utf8_lossy(&acl_out.stdout);
-    if text.contains("ALL APPLICATION PACKAGES:(I)(RX)")
-        || text.contains("ALL APPLICATION PACKAGES:(RX)")
-        || text.contains("ALL APPLICATION PACKAGES:(OI)(CI)(RX)")
     {
-        return;
+        let text = String::from_utf8_lossy(&acl_out.stdout);
+        if !text.contains("ALL RESTRICTED APPLICATION PACKAGES:")
+            || !text.contains("ALL APPLICATION PACKAGES:")
+        {
+            let _ = std::process::Command::new("icacls")
+                .arg(cef_data_dir)
+                .args([
+                    "/grant",
+                    "*S-1-15-2-1:(OI)(CI)(M)",
+                    "/grant",
+                    "*S-1-15-2-2:(OI)(CI)(M)",
+                    "/T",
+                    "/Q",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
     }
-    let _ = std::process::Command::new("icacls")
-        .arg(app_dir)
-        .args([
-            "/grant",
-            "*S-1-15-2-1:(OI)(CI)(RX)",
-            "/grant",
-            "*S-1-5-32-545:(OI)(CI)(RX)",
-            "/T",
-            "/Q",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
 }
 }
 

@@ -81,6 +81,19 @@ impl AppState {
         let profiles = data_manager.load_profiles();
         let active_profile_id = profiles[0].id;
         let mut snapshot = data_manager.load_profile_snapshot(active_profile_id);
+        let mut repaired_window_rect = false;
+        for w in &mut snapshot.windows {
+            if w.left <= -30000 || w.top <= -30000 || w.width < 480 || w.height < 320 {
+                w.left = 80;
+                w.top = 60;
+                w.width = 1320;
+                w.height = 860;
+                repaired_window_rect = true;
+            }
+        }
+        if repaired_window_rect {
+            data_manager.save_profile_snapshot(active_profile_id, &snapshot);
+        }
         let search_sites = data_manager.load_search_sites();
         let keywords = data_manager.load_keywords();
         let extensions = data_manager.load_extensions();

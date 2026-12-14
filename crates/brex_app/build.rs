@@ -70,7 +70,7 @@ fn main() {
     let has_lite_webview2 = env::var_os("CARGO_FEATURE_LITE_WEBVIEW2").is_some();
 
     // 1. Compile Search.ico + VERSIONINFO into BrexzenSearch.dll (CEF) and BrexzenSearchLite.exe (Lite)
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.44".to_string());
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.45".to_string());
     let parts: Vec<u16> = version
         .split('.')
         .filter_map(|s| s.parse().ok())

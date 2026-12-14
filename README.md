@@ -7,10 +7,10 @@
 **Fast, spatial Windows & Android browser powered by Rust, Chromium / WebView2, React, and Jetpack Compose.**
 
 <p>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Release-v1.0.44-6366f1?style=flat-square&logo=github" alt="Release v1.0.44" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Windows_Lite-5.35_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 5.35 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Windows_Chromium-129.31_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 129.31 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44"><img src="https://img.shields.io/badge/Android_APK-2.15_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.15 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.45"><img src="https://img.shields.io/badge/Release-v1.0.45-6366f1?style=flat-square&logo=github" alt="Release v1.0.45" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.45"><img src="https://img.shields.io/badge/Windows_Lite-5.36_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 5.36 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.45"><img src="https://img.shields.io/badge/Windows_Chromium-129.32_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 129.32 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.45"><img src="https://img.shields.io/badge/Android_APK-2.15_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.15 MB" /></a>
   <img src="https://img.shields.io/badge/Stack-Rust_%2B_React_%2B_Compose-18181b?style=flat-square" alt="Rust + React + Jetpack Compose" />
 </p>
 
@@ -18,7 +18,7 @@
   <a href="#download">Download</a> ·
   <a href="#visual-tour">Visual Tour</a> ·
   <a href="#features">Features</a> ·
-  <a href="#whats-new-in-v1044">What's New</a> ·
+  <a href="#whats-new-in-v1045">What's New</a> ·
   <a href="#size--performance-engineering">Size Optimization</a> ·
   <a href="#build-from-source">Build from Source</a>
 </p>
@@ -38,13 +38,13 @@
 
 ## Download
 
-All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.44 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.44) page.
+All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.45 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.45) page.
 
 | Edition | Platform & Engine | Installer / APK | Portable ZIP | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.44-win-x64.exe` (**5.35 MB**) | `BrexzenSearchLite-1.0.44-win-x64-portable.zip` (**2.58 MB**) | Ultra-fast lightweight desktop install (`5.38 MB` exe) |
-| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.44-win-x64.exe` (**129.31 MB**) | `BrexzenSearch-1.0.44-win-x64-portable.zip` (**176.04 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
-| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.44.apk` (**2.15 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
+| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.45-win-x64.exe` (**5.36 MB**) | `BrexzenSearchLite-1.0.45-win-x64-portable.zip` (**2.58 MB**) | Ultra-fast lightweight desktop install (`5.39 MB` exe) |
+| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.45-win-x64.exe` (**129.32 MB**) | `BrexzenSearch-1.0.45-win-x64-portable.zip` (**176.04 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
+| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.45.apk` (**2.15 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
 
 ---
 
@@ -79,18 +79,19 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 ---
 
-## What's New in v1.0.44
+## What's New in v1.0.45
 
-- **Obsidian-Violet Sculpted Silver `B` Logo:** Refined the brand mark across Windows Standalone, Windows Lite, Android, and installers into a deep obsidian-black rounded tile with a royal-violet radial backlight glow and a sculpted 3D pearlescent silver calligraphic ribbon `B`.
-- **Windows 11 Minimize → Restore, DirectComposition & Zombie-Exit Fixes (`win32/mod.rs`, `webview_lite.rs`, `lite_main.rs`, `brex_chromium/src/app.rs`, `host.rs`, `lib.rs`):**
-  - Replaced `DWM_SYSTEMBACKDROP_TYPE` Mica/Acrylic attributes with `DWMSBT_NONE` (`1`) and painted `WM_ERASEBKGND` with an opaque theme-matched brush under `WS_CLIPCHILDREN` so Windows 11 blur/glass backdrops never punch through restored child web views.
-  - Disabled Chromium native occlusion throttling (`CalculateNativeWinOcclusion`, `DirectCompositionUseNV12DecodeSwapChain`, `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`), synced `WM_MOVE` position notifications, restored all visible active pane controllers/HWNDs (`SetIsVisible(true)` / `ShowWindow(SW_SHOWNA)` + `NotifyParentWindowPositionChanged()`), and added a three-phase post-minimize settle timer (`70ms` / `180ms` / `340ms` after Windows 11's un-minimize animation).
-  - Isolated Windows Lite and Standalone CEF single-instance named pipes and fixed `WebViewHost::close_all()` + `Rc` self-cycle cleanup so closing `BrexzenSearchLite.exe` exits cleanly with zero lingering background process.
-- **Polar Glass Styled Windows Installers (`BrexzenSearchSetup` & `BrexzenSearchLiteSetup`):** Upgraded to Inno Setup 6.7.3 `modern dynamic polar hidebevels includetitlebar` with adaptive Dark (`#0B0E18`) and Light (`#F4F6FB`) full-page orbital backgrounds, enabled Welcome page showcasing the frosted Glass Edition card (`WizardImageStretch=yes`), transparent HiDPI PNG header logo, `BeveledLabel`, and refined `Segoe UI` typography.
-- **Cross-Platform `v1.0.44` Alignment & Live Verification:** Synchronized Android (`versionCode 10044`, `8/8` unit tests), Windows Lite (`14/14` unit tests + live maximized Liquid Glass `SC_RESTORE` + clean `WM_CLOSE` exit check), and Windows Standalone Chromium (`41/41` workspace tests + `57/57` live CDP E2E checks).
+- **Multi-Monitor `SC_RESTORE` & Borderless Client Frame Fix (`win32/mod.rs`, `brex_chromium/src/host.rs`, `webview_lite.rs`):** Fixed `WM_NCCALCSIZE` calling `MonitorFromWindow` instead of `MonitorFromRect(&proposed)` while restoring from a minimized `(-32000, -32000)` window rect, which previously mapped maximized client coordinates onto an adjacent monitor (`(-1920, 0)` on dual-monitor setups) and left restored windows transparent/unpainted until elevated; added `IsIconic` and `rcWork` intersection guards, `SC_RESTORE` `SWP_FRAMECHANGED` foreground sync, and live child HWND screen-origin checks across both Standalone Chromium and Windows Lite.
+- **Minimized Window Save & Corrupted DB Self-Healing (`win32/mod.rs`, `bridge/mod.rs`):** Updated `get_window_rect_tuple()` to inspect `GetWindowPlacement` (`rcNormalPosition` + `WPF_RESTORETOMAXIMIZED`) when iconic so closing while minimized never saves `(-32000, -32000, 280x200)`, hardened `clamp_window_rect()` to re-center corrupted or detached rects onto the primary monitor work area, and added automatic startup repair for existing corrupted `windows_json` records in `brexsearch.db`.
+- **Startup Active & Split-View Tab Hydration (`bridge/messages.rs`):** Updated `"ui_ready"` to automatically issue `EnsureTabLoaded` for the active tab and all active Split View sibling panes so restored workspaces load live web content immediately instead of empty dark rectangles.
+- **Normal-User Chromium LPAC Sandbox & Installer ACL Hardening (`lib.rs`, `BrexzenSearchSetup.iss`, `BrexzenSearchLiteSetup.iss`):** Granted both `ALL APPLICATION PACKAGES` (`S-1-15-2-1`) and `ALL RESTRICTED APPLICATION PACKAGES` (`S-1-15-2-2` LPAC) across install directories and `%LOCALAPPDATA%\BrexSearch\CefData` so Chromium utility/network processes run reliably without requiring **Run as administrator**, alongside `SingleInstancePipe` retry forwarding on initialization races.
+- **Cross-Platform `v1.0.45` Verification:** Verified `43/43` Rust workspace tests (`win32` rect recovery + bridge suites), `57/57` live CDP E2E checks, normal-user dual-monitor `CopyFromScreen` + minimized `WM_CLOSE` persistence across both Standalone Chromium and Windows Lite, Android `testDebugUnitTest` + `assembleRelease` (`2.15 MB`), and Windows Defender scans.
 
 <details>
-<summary><strong>Previous Releases: v1.0.43, v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+<summary><strong>Previous Releases: v1.0.44, v1.0.43, v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+
+### v1.0.44 — Obsidian-Violet Brand Kit, Composer Stabilization & Polar Glass Installers
+- Refined the obsidian-violet 3D silver `B` app icon, upgraded Inno Setup 6.7.3 installers to Polar Glass styling (`WizardImageStretch=yes`), replaced DWM Mica/Acrylic backdrops with `DWMSBT_NONE` under `WS_CLIPCHILDREN`, disabled Chromium native window occlusion throttling, and eliminated `BrexzenSearchLite` zombie exit processes.
 
 ### v1.0.43 — Brexzen Search Rebrand, Reader Mode & Clean Groups
 
@@ -132,19 +133,19 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 ## Size & Performance Engineering
 
-Brexzen Search pairs a ~5.35 MB **Windows Lite** WebView2 target with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `308.96 KB` / `94.67 KB` gzip), and Android R8 shrinking:
+Brexzen Search pairs a ~5.36 MB **Windows Lite** WebView2 target with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `308.96 KB` / `94.67 KB` gzip), and Android R8 shrinking:
 
-| Artifact (`v1.0.44`) | Unpacked / Binary Size | Installer / Package Size |
+| Artifact (`v1.0.45`) | Unpacked / Binary Size | Installer / Package Size |
 | :--- | ---: | ---: |
-| **Windows Lite (`BrexzenSearchLite`)** | **5.38 MB** (`5,644,288` B) `.exe` | **5.35 MB** Setup / **2.58 MB** ZIP |
-| **Windows Standalone CEF (`BrexzenSearch`)** | **4.02 MB** `.exe` + **5.96 MB** `.dll` | **129.31 MB** Setup / **176.04 MB** ZIP |
+| **Windows Lite (`BrexzenSearchLite`)** | **5.39 MB** (`5,647,360` B) `.exe` | **5.36 MB** Setup / **2.58 MB** ZIP |
+| **Windows Standalone CEF (`BrexzenSearch`)** | **4.02 MB** `.exe` + **5.97 MB** `.dll` | **129.32 MB** Setup / **176.04 MB** ZIP |
 | **Android Release APK (`BrexzenSearch-Android`)** | **2.15 MB** (`2,256,778` B) signed APK | — |
 
 ---
 
 ## Build from Source
 
-### Windows 10/11 x64 — Lite Edition (WebView2, ~5.35 MB)
+### Windows 10/11 x64 — Lite Edition (WebView2, ~5.36 MB)
 Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer packaging).
 
 ```powershell

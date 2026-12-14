@@ -14,16 +14,16 @@ use cef::{
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RedrawWindow, SetWindowRgn,
-    RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RGN_DIFF,
+    ClientToScreen, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RedrawWindow,
+    SetWindowRgn, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RGN_DIFF,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetClientRect, GetWindowRect, IsIconic, IsWindow, SetWindowPos, ShowWindow,
-    HWND_BOTTOM, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNA,
+    HWND_BOTTOM, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNA,
 };
 
 use crate::app::{BREX_SCHEME, BREX_SHELL_HOST};
@@ -268,10 +268,20 @@ impl ChromiumHost {
         let w = width.max(1);
         let h = height.max(1);
         if let Some(shell) = self.browser_for(BrowserRole::Shell) {
-            if self.last_shell_size == Some((w, h)) {
-                return;
-            }
             if let Some(hwnd) = Self::child_hwnd(&shell) {
+                let mut child_rect = RECT::default();
+                let mut client_tl = POINT { x: 0, y: 0 };
+                let aligned = unsafe {
+                    GetWindowRect(hwnd, &mut child_rect).is_ok()
+                        && ClientToScreen(self.hwnd_main, &mut client_tl).as_bool()
+                        && child_rect.left == client_tl.x
+                        && child_rect.top == client_tl.y
+                        && (child_rect.right - child_rect.left) == w
+                        && (child_rect.bottom - child_rect.top) == h
+                };
+                if aligned && self.last_shell_size == Some((w, h)) {
+                    return;
+                }
                 unsafe {
                     let _ = SetWindowPos(
                         hwnd,
@@ -280,7 +290,7 @@ impl ChromiumHost {
                         0,
                         w,
                         h,
-                        SWP_NOACTIVATE,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                 }
                 self.last_shell_size = Some((w, h));
@@ -357,6 +367,17 @@ impl ChromiumHost {
     pub fn settle_restore_frame(&mut self, phase: u8) {
         if unsafe { IsIconic(self.hwnd_main).as_bool() } {
             return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd_main,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            );
         }
         let (w, h) = self.client_rect();
         if w < 180 || h < 80 {

@@ -65,12 +65,12 @@ fun BrexSearchTheme(
     }
 
     val typography = Typography(
-        headlineMedium = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-        titleLarge = TextStyle(fontSize = 19.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+        headlineMedium = TextStyle(fontSize = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp, fontFeatureSettings = "tnum"),
+        titleLarge = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
         titleMedium = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-        bodyMedium = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp),
-        labelLarge = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-        labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp),
+        bodyMedium = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, fontFeatureSettings = "tnum"),
+        labelLarge = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+        labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp),
     )
 
     MaterialTheme(

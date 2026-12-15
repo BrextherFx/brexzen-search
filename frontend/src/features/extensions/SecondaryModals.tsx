@@ -14,7 +14,7 @@ export function ThemesModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ fontWeight: 700 }}>New Tab Theme Gallery</span>
+          <span style={{ fontWeight: 600 }}>New Tab Theme Gallery</span>
           <button className="icon-btn" onClick={closeAllModals}>
             <X size={15} />
           </button>
@@ -66,7 +66,7 @@ export function ProfilesModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ fontWeight: 700 }}>Profiles &amp; Member ID</span>
+          <span style={{ fontWeight: 600 }}>Profiles &amp; Member ID</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button className="btn btn-sm" onClick={() => openModal('welcome')}>
               Edit ID
@@ -155,7 +155,7 @@ export function LinkRulesModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ fontWeight: 700 }}>Smart Link Routing Rules</span>
+          <span style={{ fontWeight: 600 }}>Smart Link Routing Rules</span>
           <button className="icon-btn" onClick={closeAllModals}>
             <X size={15} />
           </button>
@@ -232,8 +232,8 @@ export function SiteControlModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700 }}>
-            <Shield size={16} style={{ color: 'var(--accent)' }} /> Site Controls · {host}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 600 }}>
+            <Shield size={16} strokeWidth={1.6} style={{ color: 'var(--accent)' }} /> Site Controls · {host}
           </span>
           <button className="icon-btn" onClick={closeAllModals}>
             <X size={15} />
@@ -329,7 +329,7 @@ export function DownloadsPopoverModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ fontWeight: 700 }}>Recent Downloads</span>
+          <span style={{ fontWeight: 600 }}>Recent Downloads</span>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
               className="btn btn-sm"
@@ -377,7 +377,7 @@ export function ConsentModal() {
     <div className="overlay-backdrop">
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 600 }}>
             <Lock size={15} style={{ color: 'var(--warn)' }} /> Agent Connection Request
           </span>
         </div>
@@ -440,7 +440,7 @@ export function QuitConfirmModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ fontWeight: 700 }}>Sure you want to quit Brexzen Search?</span>
+          <span style={{ fontWeight: 600 }}>Sure you want to quit Brexzen Search?</span>
         </div>
         <div className="modal-body">
           <p style={{ color: 'var(--text-secondary)' }}>
@@ -538,6 +538,19 @@ export function MainMenuModal() {
         <div style={{ borderTop: '1px solid var(--grey-hairline)', margin: '3px 4px' }} />
         <button className="context-menu-item" onClick={() => navTo('search://bookmarks')}>
           Bookmarks
+        </button>
+        <button
+          className="context-menu-item"
+          onClick={() => {
+            closeAllModals();
+            postToHost({ type: 'open_document_dialog' });
+          }}
+        >
+          <span>Open Document…</span>
+          <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>Ctrl+O</span>
+        </button>
+        <button className="context-menu-item" onClick={() => navTo('search://doc')}>
+          Document Studio
         </button>
         <button className="context-menu-item" onClick={() => navTo('search://history')}>
           History

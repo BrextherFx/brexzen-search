@@ -530,18 +530,7 @@ impl CefBrowserBridge {
                 }
             }
             HostCommand::ShowOpenFileDialog => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter(
-                        "Web & Documents",
-                        &["html", "htm", "md", "markdown", "pdf", "txt", "svg"],
-                    )
-                    .pick_file()
-                {
-                    if let Ok(u) = url::Url::from_file_path(&path) {
-                        self.app
-                            .open_or_navigate_tab(u.as_str(), true, false, false, None);
-                    }
-                }
+                self.app.pick_and_open_document();
             }
             HostCommand::AgentReadPage { tab_id, reply } => {
                 let req_id = self.next_eval_id.fetch_add(1, Ordering::SeqCst);
@@ -656,6 +645,22 @@ impl CefBrowserBridge {
                 });
             }
             HostCommand::RefreshAiPageContext { tab_id } => {
+                let tab_url = self
+                    .app
+                    .inner
+                    .read()
+                    .unwrap()
+                    .snapshot
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == tab_id)
+                    .map(|t| t.url.clone())
+                    .unwrap_or_default();
+                let low = tab_url.to_ascii_lowercase();
+                if low.starts_with("file://") && low.ends_with(".pdf") {
+                    self.app.sync_pdf_ai_context_if_needed(tab_id, &tab_url);
+                    return;
+                }
                 if self.open_tabs_created.contains_key(&tab_id) {
                     let req_id = self.next_eval_id.fetch_add(1, Ordering::SeqCst);
                     self.pending_evals.insert(req_id, PendingEvalKind::AiSnapshot);

@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.46"
+version = "1.0.48"
 edition = "2021"
 
 [workspace.dependencies]
@@ -33,6 +33,9 @@ url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 winreg = "0.55"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1.1"
+calamine = { version = "0.40", default-features = false, features = ["dates"] }
+cfb = "0.17"
 rfd = "0.15"
 windows = "0.62"
 windows-core = "0.62"

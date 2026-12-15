@@ -195,15 +195,20 @@ impl AppState {
             }
             "view.reader" => {
                 if let Some(tid) = active_tab {
-                    let live_url = {
+                    let active_url = {
                         let g = self.inner.read().unwrap();
                         g.snapshot
                             .tabs
                             .iter()
                             .find(|t| t.id == tid)
-                            .map(|t| Self::is_live_web_url(&t.url))
-                            .unwrap_or(false)
+                            .map(|t| t.url.clone())
+                            .unwrap_or_default()
                     };
+                    if let Some(pdf_toggle_url) = Self::try_toggle_pdf_reader_url(&active_url) {
+                        self.open_or_navigate_tab(&pdf_toggle_url, false, false, false, None);
+                        return;
+                    }
+                    let live_url = Self::is_live_web_url(&active_url);
                     if !live_url {
                         self.inner.write().unwrap().transient_toast =
                             Some("Open a web page or article to use Reader Mode.".to_string());

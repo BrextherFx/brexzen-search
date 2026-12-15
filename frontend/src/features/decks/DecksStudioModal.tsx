@@ -9,10 +9,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { UiButton } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
-
-const DECK_ACCENTS = ['#3eb489', '#3b82f6', '#6366f1', '#e3ac38', '#d37b8b', '#c1575c', '#d87249'];
 
 export function DecksStudioModal() {
   const snapshot = useBrowserStore((s) => s.snapshot);
@@ -72,9 +71,9 @@ export function DecksStudioModal() {
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
           <div>
-            <div style={{ fontSize: 16, fontWeight: 700 }}>Decks Studio</div>
-            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-              Turn {activeTabCount} active tabs in this Space into editable slides
+            <div style={{ fontSize: 15, fontWeight: 600 }}>Decks Studio</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+              {activeTabCount} active tabs in this Space
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -172,9 +171,8 @@ export function DecksStudioModal() {
               <div className="deck-slide-canvas">
                 <div>
                   <div className="deck-slide-kicker">
-                    {(activeSpace?.name || 'PERSONAL').toUpperCase()} · BREXZEN DECK · SLIDE{' '}
-                    {String(safeSlideIdx + 1).padStart(2, '0')} /{' '}
-                    {String(activeDeck.slides.length).padStart(2, '0')}
+                    {activeSpace?.name || 'Personal'} · Slide {safeSlideIdx + 1} of{' '}
+                    {activeDeck.slides.length}
                   </div>
                   <h3>{titleDraft || 'Untitled Slide'}</h3>
                   <ul>
@@ -273,33 +271,23 @@ export function DecksStudioModal() {
 
                 {!presenting && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <div className="deck-accent-dots">
-                      {DECK_ACCENTS.map((hex) => (
-                        <button
-                          key={hex}
-                          className={`deck-accent-dot ${activeDeck.accentHex === hex ? 'active' : ''}`}
-                          style={{ background: hex }}
-                          onClick={() =>
-                            postToHost({ type: 'update_deck', deckId: activeDeck.id, accentHex: hex })
-                          }
-                        />
-                      ))}
-                    </div>
-                    <button
-                      className={`btn btn-sm ${editing ? 'btn-primary' : ''}`}
+                    <UiButton
+                      variant={editing ? 'primary' : 'default'}
                       onClick={() => setEditing((v) => !v)}
+                      icon={<Pencil size={11} strokeWidth={1.6} />}
                     >
-                      <Pencil size={11} /> Edit Slide
-                    </button>
-                    <button className="btn btn-sm" onClick={handleCopyMd}>
-                      <Copy size={11} /> {copiedMd ? 'Copied!' : 'Copy MD'}
-                    </button>
-                    <button
-                      className="btn btn-sm btn-danger"
+                      Edit Slide
+                    </UiButton>
+                    <UiButton onClick={handleCopyMd} icon={<Copy size={11} strokeWidth={1.6} />}>
+                      {copiedMd ? 'Copied' : 'Copy MD'}
+                    </UiButton>
+                    <UiButton
+                      variant="danger"
                       onClick={() => postToHost({ type: 'delete_deck', deckId: activeDeck.id })}
+                      icon={<Trash2 size={11} strokeWidth={1.6} />}
                     >
-                      <Trash2 size={11} /> Delete
-                    </button>
+                      Delete
+                    </UiButton>
                   </div>
                 )}
               </div>

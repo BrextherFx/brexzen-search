@@ -1153,15 +1153,7 @@ impl WebViewHost {
                 let _ = DestroyWindow(self.hwnd_main);
             },
             HostCommand::ShowOpenFileDialog => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Web & Documents", &["html", "htm", "md", "markdown", "pdf", "txt", "svg"])
-                    .pick_file()
-                {
-                    if let Ok(u) = url::Url::from_file_path(&path) {
-                        self.app
-                            .open_or_navigate_tab(u.as_str(), true, false, false, None);
-                    }
-                }
+                self.app.pick_and_open_document();
             }
             HostCommand::AgentReadPage { tab_id, reply } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
@@ -1360,8 +1352,13 @@ impl WebViewHost {
             }
             HostCommand::RefreshAiPageContext { tab_id } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
-                    let app_ai = Arc::clone(&self.app);
                     let loaded_u = tw.loaded_url.clone();
+                    let low = loaded_u.to_ascii_lowercase();
+                    if low.starts_with("file://") && low.ends_with(".pdf") {
+                        self.app.sync_pdf_ai_context_if_needed(tab_id, &loaded_u);
+                        return;
+                    }
+                    let app_ai = Arc::clone(&self.app);
                     let script = "(window.__search?.extractPageContent?.(16000)??document.body?.innerText?.slice(0,16000)??'')";
                     let h = HSTRING::from(script);
                     unsafe {

@@ -21,7 +21,7 @@ export function SwitcherModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ fontWeight: 700 }}>Tab Switcher</span>
+          <span style={{ fontWeight: 600 }}>Tab Switcher</span>
           <button className="icon-btn" onClick={closeAllModals}>
             <X size={15} />
           </button>

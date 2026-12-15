@@ -900,3 +900,109 @@ use super::*;
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[tokio::test]
+    async fn windows_document_routing_parsing_and_pdf_reader_toggle() {
+        let (app, dir) = temp_app();
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        // 1. Create real .csv and .pdf test files (including spaces in filename)
+        let csv_path = dir.join("Q4 Budget Summary.csv");
+        std::fs::write(&csv_path, "Department,Spend,Status\nEngineering,12400,Approved\nDesign,6100,Pending\n").unwrap();
+
+        let pdf_path = dir.join("Sample Contract.pdf");
+        let pdf_bytes = b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n4 0 obj << /Length 48 >> stream\nBT /F1 12 Tf 72 720 Td (Agreement Section One) Tj ET\nendstream endobj\nxref\n0 5\n%%EOF\n";
+        std::fs::write(&pdf_path, pdf_bytes).unwrap();
+
+        // 2. Navigating raw path with spaces routes .csv -> search://doc?path=... and .pdf -> file:///
+        let csv_tab = app.open_or_navigate_tab(&csv_path.to_string_lossy(), true, false, false, None);
+        {
+            let g = app.inner.read().unwrap();
+            let t = g.snapshot.tabs.iter().find(|x| x.id == csv_tab).unwrap();
+            assert!(t.url.starts_with("search://doc?path="), "got {}", t.url);
+            assert_eq!(t.internal_page, brex_core::models::InternalPageKind::Document);
+            assert_eq!(t.title, "Q4 Budget Summary.csv");
+        }
+
+        // 3. load_document parses on worker and emits PushChromeJson(document_loaded) + populates AI text
+        while rx.try_recv().is_ok() {}
+        app.handle_webview_message(
+            &json!({ "type": "load_document", "path": csv_path.to_string_lossy(), "tabId": csv_tab.to_string() }).to_string(),
+            None,
+        );
+        let mut saw_doc = false;
+        for _ in 0..40 {
+            match tokio::time::timeout(std::time::Duration::from_millis(120), rx.recv()).await {
+                Ok(Some(HostCommand::PushChromeJson(v))) if v.get("type").and_then(|x| x.as_str()) == Some("document_loaded") => {
+                    assert_eq!(v["document"]["category"], "spreadsheet");
+                    assert_eq!(v["document"]["sheets"][0]["totalRows"], 3);
+                    assert!(v["excelFunctions"].as_array().map(|a| a.len()).unwrap_or(0) >= 75);
+                    saw_doc = true;
+                    break;
+                }
+                Ok(Some(_)) => continue,
+                _ => break,
+            }
+        }
+        assert!(saw_doc, "load_document must emit PushChromeJson(document_loaded)");
+        assert!(app.inner.read().unwrap().ai_page_text.contains("Engineering"));
+
+        // 3b. Interactive eval_excel_formula computes SUM against cached sheets
+        while rx.try_recv().is_ok() {}
+        app.handle_webview_message(
+            &json!({
+                "type": "eval_excel_formula",
+                "path": csv_path.to_string_lossy(),
+                "sheetIndex": 0,
+                "row": 0,
+                "col": 0,
+                "formula": "=SUM(B2:B3)",
+                "reqId": "fx-1"
+            })
+            .to_string(),
+            None,
+        );
+        let mut saw_eval = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if let HostCommand::PushChromeJson(v) = cmd {
+                if v.get("type").and_then(|x| x.as_str()) == Some("excel_eval_result") {
+                    assert_eq!(v["ok"], true);
+                    assert_eq!(v["value"], "18500");
+                    assert_eq!(v["reqId"], "fx-1");
+                    saw_eval = true;
+                    break;
+                }
+            }
+        }
+        assert!(saw_eval, "eval_excel_formula must emit excel_eval_result");
+
+        // 4. Drag-and-drop base64 document staging via open_document_file
+        app.handle_webview_message(
+            &json!({
+                "type": "open_document_file",
+                "name": "Notes Drop.md",
+                "base64": "IyBIZWxsbyBEb2MKCkhlbGxvIGZyb20gZHJvcC4=",
+                "newTab": true
+            }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.snapshot.tabs.iter().any(|t| t.title.contains("Notes Drop") && t.url.starts_with("search://doc?path=")));
+        }
+
+        // 5. PDF opens natively as file:// and toggles smoothly with view.reader -> search://doc?path=...pdf -> file://
+        let pdf_tab = app.open_local_path(&pdf_path, true);
+        let first_url = app.inner.read().unwrap().snapshot.tabs.iter().find(|t| t.id == pdf_tab).unwrap().url.clone();
+        assert!(first_url.to_ascii_lowercase().starts_with("file://"));
+        app.execute_command("view.reader");
+        let reader_url = app.inner.read().unwrap().snapshot.tabs.iter().find(|t| t.id == pdf_tab).unwrap().url.clone();
+        assert!(reader_url.starts_with("search://doc?path="));
+        app.execute_command("view.reader");
+        let back_url = app.inner.read().unwrap().snapshot.tabs.iter().find(|t| t.id == pdf_tab).unwrap().url.clone();
+        assert!(back_url.to_ascii_lowercase().starts_with("file://"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+

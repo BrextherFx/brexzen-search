@@ -155,7 +155,7 @@ export function AiSidePanel() {
               <input
                 className="field-input"
                 list={`ai-models-${curProv}`}
-                placeholder={`Model (${curMeta.defaultModel} — blank = auto)`}
+                placeholder={`Model (${curMeta.defaultModel})`}
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
                 onBlur={() => {

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -88,6 +89,7 @@ fun HomeScreen(
     onOpenIdCard: () -> Unit,
     onOpenAi: () -> Unit,
     onToggleSplit: () -> Unit,
+    onOpenDocumentPicker: () -> Unit = {},
     onOpenManage: (ManagementSection) -> Unit,
     onOpenSetupGuide: () -> Unit,
     onOpenUpdateSheet: () -> Unit,
@@ -399,6 +401,7 @@ fun HomeScreen(
                             onOpenManage(ManagementSection.SHIELD)
                         }
                         HomeActionChip(Icons.Rounded.ViewColumn, "Split View", cardBorder, inkPrimary, onToggleSplit)
+                        HomeActionChip(Icons.Rounded.Description, "Open Doc", cardBorder, inkPrimary, onOpenDocumentPicker)
                         HomeActionChip(Icons.Rounded.Palette, "Space Dial", cardBorder, inkPrimary, onOpenSpacesStudio)
                         HomeActionChip(Icons.Rounded.Settings, "Manage Hub", cardBorder, inkPrimary) {
                             onOpenManage(ManagementSection.WORKSPACES)

@@ -456,13 +456,27 @@
   z-index: 5;
 }
 
-/* Controls Row — shadcn Segmented Pills + Share / PNG Actions */
+/* Controls Row — clean 2-tier layout so compact ID cards never wrap orphan buttons */
 .idc-controls {
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.idc-actions-row {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+
+.idc-actions-row .btn.btn-sm {
+  padding: 0 8px;
+  font-size: 11px;
 }
 
 .idc-finish-pills {

@@ -74,14 +74,14 @@ class BrowserRepository(private val context: Context) {
         val work = BrowserSpace(
             id = "work",
             name = "Studio",
-            emoji = "⚡",
+            emoji = "W",
             accentHex = "#5F5B9E",
             strength = 7,
         )
         val privateSpace = BrowserSpace(
             id = "private",
             name = "Incognito",
-            emoji = "🕶️",
+            emoji = "P",
             accentHex = "#C1575C",
             strength = 5,
             isPrivate = true,

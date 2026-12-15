@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
@@ -305,7 +306,7 @@ fun TabsSwitcherSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text("Spaces & Tabs (${tabs.size})", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text("Spaces & Tabs (${tabs.size})", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                     Text("Swipe any tab left to close · Drag bottom bar to walk tabs", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -537,6 +538,7 @@ fun PillQuickActionsSheet(
     onColorStudio: () -> Unit,
     onMemberId: () -> Unit,
     onManageClick: () -> Unit,
+    onOpenDocument: () -> Unit = {},
     onUpdateCheck: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -612,6 +614,7 @@ fun PillQuickActionsSheet(
                 Triple(Icons.Rounded.PushPin, if (tab.isPinned) "Unpin" else "Pin Tab") { onDismiss(); onPinTab() },
                 Triple(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (isBookmarked) "Bookmarked" else "Bookmark") { onDismiss(); onBookmarkToggle() },
                 Triple(Icons.AutoMirrored.Rounded.MenuBook, "Reader") { onDismiss(); onReaderMode() },
+                Triple(Icons.Rounded.Description, "Open Doc") { onDismiss(); onOpenDocument() },
                 Triple(Icons.Rounded.Search, "Find") { onDismiss(); onFindInPage() },
                 Triple(Icons.Rounded.DesktopWindows, if (tab.desktopMode) "Mobile" else "Desktop") { onDismiss(); onDesktopToggle() },
                 Triple(Icons.Rounded.Palette, "Space Dial") { onDismiss(); onColorStudio() },
@@ -685,7 +688,7 @@ fun AppUpdateSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
                 Column {
-                    Text("Software Updates", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text("Software Updates", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                     Text("Installed: v$currentVersion · GitHub Releases", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -817,7 +820,7 @@ fun ShieldInspectorSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.Shield, null, tint = Color(0xFF22C55E), modifier = Modifier.size(26.dp))
                     Column {
-                        Text("Brexzen Search Shield", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        Text("Brexzen Search Shield", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                         Text(
                             if (activeHost.isBlank()) "Active on all tabs" else "Protecting $activeHost",
                             fontSize = 12.sp,
@@ -960,7 +963,7 @@ fun AiAssistantSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                     Column {
-                        Text("Brexzen Search AI Assistant", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                        Text("Brexzen Search AI Assistant", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                         Text("Engine: ${provider.label}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -1101,7 +1104,7 @@ fun ReaderModeDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(doc.title, fontSize = (fontScale + 7).sp, fontWeight = FontWeight.ExtraBold, lineHeight = (fontScale + 12).sp)
+                    Text(doc.title, fontSize = (fontScale + 7).sp, fontWeight = FontWeight.SemiBold, lineHeight = (fontScale + 12).sp)
                     Text(UrlClassifier.extractHost(doc.url), fontSize = 12.sp, color = ink.copy(alpha = 0.6f))
                     Text(
                         text = doc.body.ifBlank { "No article paragraphs extracted on this view." },

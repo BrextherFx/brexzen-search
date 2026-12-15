@@ -3,6 +3,7 @@ package com.brexther.brexsearch
 import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -86,6 +87,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.fragment.app.FragmentActivity
+import com.brexther.brexsearch.core.DocumentEngine
 import com.brexther.brexsearch.core.UrlClassifier
 import com.brexther.brexsearch.model.BrowserTab
 import com.brexther.brexsearch.model.ManagementSection
@@ -99,6 +101,7 @@ import com.brexther.brexsearch.ui.components.SetupGuideOverlay
 import com.brexther.brexsearch.ui.components.SpaceColorStudioSheet
 import com.brexther.brexsearch.ui.screens.AiAssistantSheet
 import com.brexther.brexsearch.ui.screens.AppUpdateSheet
+import com.brexther.brexsearch.ui.screens.DocumentReaderOverlay
 import com.brexther.brexsearch.ui.screens.HomeScreen
 import com.brexther.brexsearch.ui.screens.ManagementHubScreen
 import com.brexther.brexsearch.ui.screens.OmniboxOverlay
@@ -113,6 +116,14 @@ import com.brexther.brexsearch.viewmodel.BrowserViewModel
 class MainActivity : FragmentActivity() {
     private val vm: BrowserViewModel by viewModels()
     private lateinit var webHost: WebViewHostManager
+    private val openDocLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            vm.openDocumentUri(this, uri)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -185,6 +196,7 @@ class MainActivity : FragmentActivity() {
                     washTop = Color(wash.topArgb),
                     washBottom = Color(wash.bottomArgb),
                     snackbarHostState = snackbarHostState,
+                    onOpenDocumentPicker = { openDocLauncher.launch(DocumentEngine.SUPPORTED_PICKER_MIMES) },
                 )
             }
         }
@@ -197,9 +209,11 @@ class MainActivity : FragmentActivity() {
 
     private fun handleExternalIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW) {
-            val uri = intent.dataString ?: return
-            if (uri.startsWith("http://") || uri.startsWith("https://")) {
-                vm.submitInput(uri)
+            val data = intent.data ?: return
+            val scheme = data.scheme?.lowercase() ?: ""
+            when {
+                scheme == "http" || scheme == "https" -> vm.submitInput(data.toString())
+                scheme == "content" || scheme == "file" -> vm.openDocumentUri(this, data)
             }
         }
     }
@@ -223,6 +237,7 @@ private fun BrexRootContainer(
     washTop: Color,
     washBottom: Color,
     snackbarHostState: SnackbarHostState,
+    onOpenDocumentPicker: () -> Unit,
 ) {
     val activeTab = state.activeTab
     val activeSpace = state.activeSpace
@@ -251,6 +266,8 @@ private fun BrexRootContainer(
 
     BackHandler(enabled = true) {
         when {
+            state.showAiSheet -> vm.closeAiSheet()
+            state.activeDocument != null || state.documentLoading -> vm.closeDocumentReader()
             state.findInPageVisible -> {
                 vm.toggleFindInPage(false)
                 webHost.findInPage(mainPaneKey, "")
@@ -259,7 +276,6 @@ private fun BrexRootContainer(
             state.showUpdateSheet -> vm.setShowUpdateSheet(false)
             state.showQuickActionsSheet -> vm.setShowQuickActionsSheet(false)
             state.showManagementHub -> vm.closeManagement()
-            state.showAiSheet -> vm.closeAiSheet()
             state.showShieldInspector -> vm.setShowShieldInspector(false)
             state.showSpaceColorStudio -> vm.setShowSpaceColorStudio(false)
             state.showTabsSheet -> vm.setShowTabsSheet(false)
@@ -373,6 +389,7 @@ private fun BrexRootContainer(
                                     onOpenIdCard = { vm.setShowIdCardModal(true) },
                                     onOpenAi = { vm.openAiSheet() },
                                     onToggleSplit = toggleSplitClean,
+                                    onOpenDocumentPicker = onOpenDocumentPicker,
                                     onOpenManage = { sec -> vm.openManagement(sec) },
                                     onOpenSetupGuide = { vm.openSetupWizard(0) },
                                     onOpenUpdateSheet = { vm.setShowUpdateSheet(true) },
@@ -477,7 +494,7 @@ private fun BrexRootContainer(
                     },
                     onNewTab = { priv ->
                         if (priv && !activeSpace.isPrivate) {
-                            vm.createSpace("Incognito", "🕶️", "#C1575C", isPrivate = true)
+                            vm.createSpace("Incognito", "P", "#C1575C", isPrivate = true)
                         } else {
                             vm.newTab("brex://home")
                         }
@@ -534,6 +551,7 @@ private fun BrexRootContainer(
                     onColorStudio = { vm.setShowSpaceColorStudio(true) },
                     onMemberId = { vm.setShowIdCardModal(true) },
                     onManageClick = { vm.openManagement(ManagementSection.SHIELD) },
+                    onOpenDocument = onOpenDocumentPicker,
                     onUpdateCheck = {
                         vm.setShowUpdateSheet(true)
                         vm.checkForUpdates(userInitiated = true)
@@ -578,6 +596,17 @@ private fun BrexRootContainer(
                 )
             }
 
+            if (state.activeDocument != null || state.documentLoading) {
+                DocumentReaderOverlay(
+                    document = state.activeDocument,
+                    loading = state.documentLoading,
+                    isDarkUi = isDarkUi,
+                    onDismiss = { vm.closeDocumentReader() },
+                    onOpenAnother = onOpenDocumentPicker,
+                    onAskAi = { vm.openAiSheet() },
+                )
+            }
+
             if (state.showAiSheet) {
                 AiAssistantSheet(
                     activeTab = activeTab,
@@ -586,7 +615,10 @@ private fun BrexRootContainer(
                     busy = state.aiBusy,
                     onDismiss = { vm.closeAiSheet() },
                     onRequestExtractAndAsk = { prompt ->
-                        if (activeTab.isHome) {
+                        val docBody = state.activeDocument?.rawText
+                        if (!docBody.isNullOrBlank()) {
+                            vm.askAi(prompt, docBody)
+                        } else if (activeTab.isHome) {
                             vm.askAi(prompt, "")
                         } else {
                             webHost.extractPageContent(mainPaneKey) { _, _, body ->
@@ -950,7 +982,7 @@ private fun BrowserNavBar(
                         text = "$spaceTabCount",
                         color = capsuleInk,
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }

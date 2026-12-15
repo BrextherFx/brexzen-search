@@ -112,3 +112,50 @@ export const DIAL_TICKS = Array.from({ length: 12 }, (_, i) => {
 export function isLauncherMode(): boolean {
   return window.location.search.includes('launcher=1');
 }
+
+export function isDocumentRoute(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const low = url.trim().toLowerCase();
+  return low === 'search://doc' || low.startsWith('search://doc?') || low === 'search://documents';
+}
+
+export function extractDocumentPath(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  const qIdx = trimmed.indexOf('?');
+  if (qIdx < 0) return null;
+  const params = new URLSearchParams(trimmed.slice(qIdx + 1));
+  const raw = params.get('path');
+  return raw && raw.trim() ? raw.trim() : null;
+}
+
+export function isPdfDocumentOrFileUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const low = url.trim().toLowerCase();
+  if (low.startsWith('file://') && low.split('?')[0].endsWith('.pdf')) return true;
+  if (isDocumentRoute(url)) {
+    const p = extractDocumentPath(url);
+    return Boolean(p && p.toLowerCase().endsWith('.pdf'));
+  }
+  return false;
+}
+
+export function documentDisplayAddress(url: string | null | undefined): string | null {
+  if (!url) return null;
+  if (isDocumentRoute(url)) {
+    const p = extractDocumentPath(url);
+    if (!p) return 'Document Studio';
+    const name = p.split(/[/\\]/).pop() || p;
+    return `Document · ${name}`;
+  }
+  if (url.trim().toLowerCase().startsWith('file://')) {
+    try {
+      const parsed = new URL(url.trim());
+      const seg = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || '');
+      if (seg) return `Local · ${seg}`;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}

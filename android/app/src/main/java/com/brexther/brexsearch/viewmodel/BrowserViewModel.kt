@@ -16,6 +16,8 @@ import com.brexther.brexsearch.core.AppUpdateManager
 import com.brexther.brexsearch.core.AutotypeEngine
 import com.brexther.brexsearch.core.BlockVerdict
 import com.brexther.brexsearch.core.ClickTrackerStripper
+import com.brexther.brexsearch.core.DocumentEngine
+import com.brexther.brexsearch.core.ParsedLocalDocument
 import com.brexther.brexsearch.core.ReleaseUpdateInfo
 import com.brexther.brexsearch.core.UpdateState
 import com.brexther.brexsearch.core.UrlClassifier
@@ -84,6 +86,8 @@ data class BrowserUiState(
     val aiBusy: Boolean = false,
     val lastExtractedBody: String = "",
     val readerDocument: ReaderDocument? = null,
+    val activeDocument: ParsedLocalDocument? = null,
+    val documentLoading: Boolean = false,
     val findInPageVisible: Boolean = false,
     val findQuery: String = "",
     val cacheBytes: Long = 0L,
@@ -277,7 +281,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val newSpace = BrowserSpace(
             id = "space-${UUID.randomUUID().toString().take(8)}",
             name = name.trim().ifBlank { "Workspace" },
-            emoji = emoji.ifBlank { if (isPrivate) "🕶️" else "✨" },
+            emoji = emoji.ifBlank { if (isPrivate) "P" else "S" },
             accentHex = accentHex,
             strength = 6,
             isPrivate = isPrivate,
@@ -443,7 +447,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     switchSpace(priv.id)
                     newTab("brex://home")
                 } else {
-                    createSpace("Incognito", "🕶️", "#C1575C", isPrivate = true)
+                    createSpace("Incognito", "P", "#C1575C", isPrivate = true)
                 }
             }
             cmd.startsWith("/new-tab") -> newTab("brex://home")
@@ -870,6 +874,56 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         updateWorkspace { ws -> ws.copy(downloads = ws.downloads.filterNot { it.id == id }) }
     }
 
+    fun openDocumentUri(context: Context, uri: Uri) {
+        _uiState.update { it.copy(documentLoading = true) }
+        viewModelScope.launch {
+            val res = DocumentEngine.openUri(context, uri)
+            res.onSuccess { doc ->
+                _uiState.update {
+                    it.copy(
+                        documentLoading = false,
+                        activeDocument = doc,
+                        lastExtractedBody = doc.rawText,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        documentLoading = false,
+                        toastMessage = err.message ?: "Unable to open document",
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeDocumentReader() {
+        _uiState.update { it.copy(activeDocument = null, documentLoading = false) }
+    }
+
+    fun openDownloadEntry(context: Context, dl: DownloadEntry) {
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val dmUri = if (dl.systemDownloadId >= 0L) runCatching { dm.getUriForDownloadedFile(dl.systemDownloadId) }.getOrNull() else null
+        val fallbackFile = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), dl.fileName)
+        val targetUri = dmUri ?: if (fallbackFile.exists()) Uri.fromFile(fallbackFile) else null
+        if (targetUri == null) {
+            showToast("Downloaded file not ready yet in Downloads.")
+            return
+        }
+        if (DocumentEngine.isSupportedDocumentNameOrMime(dl.fileName, dl.mimeType)) {
+            closeManagement()
+            openDocumentUri(context, targetUri)
+        } else {
+            runCatching {
+                val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                    setDataAndType(targetUri, dl.mimeType.ifBlank { "*/*" })
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(viewIntent)
+            }.onFailure { showToast("No app found to open ${dl.fileName}") }
+        }
+    }
+
     // ---- Userscripts / Extensions, Site Permissions & Cache Cleaner ----
 
     fun toggleUserscript(id: String) {
@@ -1041,10 +1095,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val clean = prompt.trim()
         if (clean.isEmpty()) return
         val tab = _uiState.value.activeTab
+        val activeDoc = _uiState.value.activeDocument
         val s = _uiState.value.workspace.settings
         val provider = s.activeAiProvider
         val key = vault.getAiKey(provider)
-        val bodyText = overrideBody ?: _uiState.value.lastExtractedBody
+        val bodyText = overrideBody ?: activeDoc?.rawText?.ifBlank { null } ?: _uiState.value.lastExtractedBody
 
         val userMsg = AiMessage(
             id = "u-${UUID.randomUUID().toString().take(8)}",
@@ -1065,8 +1120,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 apiKey = key,
                 ollamaEndpoint = s.ollamaEndpoint,
                 prompt = clean,
-                pageTitle = tab.title,
-                pageUrl = tab.url,
+                pageTitle = activeDoc?.title ?: tab.title,
+                pageUrl = activeDoc?.uri ?: tab.url,
                 pageText = bodyText,
             )
             val botMsg = AiMessage(

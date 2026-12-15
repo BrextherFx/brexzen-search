@@ -177,6 +177,13 @@ export function HomeScreen() {
                 >
                   Split Search
                 </button>
+                <button
+                  type="button"
+                  className="home-composer-chip"
+                  onClick={() => postToHost({ type: 'navigate', input: 'search://doc' })}
+                >
+                  Documents
+                </button>
               </div>
               <button type="submit" className="home-composer-submit" title="Search / Navigate">
                 <ArrowUp size={15} />

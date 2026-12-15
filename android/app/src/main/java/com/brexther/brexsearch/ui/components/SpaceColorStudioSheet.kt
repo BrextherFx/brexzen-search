@@ -102,7 +102,7 @@ fun SpaceColorStudioSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text("Space & OKLab Color Studio", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text("Space & OKLab Color Studio", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                     Text("Isolate tabs, adjust rotary 0–11 contrast & craft custom themes", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 OutlinedButton(onClick = { showCreateBox = !showCreateBox }) {
@@ -158,7 +158,7 @@ fun SpaceColorStudioSheet(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
-                                    onCreateSpace(newSpaceName.ifBlank { "Research" }, "🧭", customHex, false)
+                                    onCreateSpace(newSpaceName.ifBlank { "Research" }, "S", customHex, false)
                                     newSpaceName = ""
                                     showCreateBox = false
                                 },
@@ -168,7 +168,7 @@ fun SpaceColorStudioSheet(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    onCreateSpace(newSpaceName.ifBlank { "Vault Private" }, "🕶️", "#C1575C", true)
+                                    onCreateSpace(newSpaceName.ifBlank { "Vault Private" }, "P", "#C1575C", true)
                                     newSpaceName = ""
                                     showCreateBox = false
                                 },

@@ -23,7 +23,13 @@ import {
 import { Favicon } from '../../components/Favicon';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
-import { hostOf, isLiveWebUrl, tabDisplayTitle } from '../../utils/browser';
+import {
+  documentDisplayAddress,
+  hostOf,
+  isLiveWebUrl,
+  isPdfDocumentOrFileUrl,
+  tabDisplayTitle,
+} from '../../utils/browser';
 
 export function TopBar() {
   const snapshot = useBrowserStore((s) => s.snapshot);
@@ -71,10 +77,9 @@ export function TopBar() {
     .sort((a, b) => a.minsLeft - b.minsLeft)[0];
 
   const isSecure = activeTab?.url?.startsWith('https://');
+  const docAddr = documentDisplayAddress(activeTab?.url);
   const displayAddr = activeTab?.url
-    ? isLiveWebUrl(activeTab.url)
-      ? activeHost || activeTab.url
-      : activeTab.url
+    ? docAddr || (isLiveWebUrl(activeTab.url) ? activeHost || activeTab.url : activeTab.url)
     : 'Search or enter website…';
 
   return (
@@ -220,7 +225,7 @@ export function TopBar() {
                 </button>
               )}
 
-              {isLiveWebUrl(activeTab?.url) && (
+              {(isLiveWebUrl(activeTab?.url) || isPdfDocumentOrFileUrl(activeTab?.url)) && (
                 <button
                   type="button"
                   className={`icon-btn topbar-reader-btn ${activeTab?.isReaderMode ? 'is-active' : ''}`}

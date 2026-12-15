@@ -15,6 +15,7 @@ import {
   Shield,
   Sliders,
 } from 'lucide-react';
+import { UiButton, UiSearchInput } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
 import { BrexMemberIdCard } from '../../components/BrexMemberIdCard';
 import { useBrowserStore } from '../../stores/browserStore';
@@ -265,25 +266,24 @@ export function SettingsPage() {
         {/* Clean Left Navigation Rail */}
         <nav className="settings-nav">
           <div className="settings-sidebar-title">Settings</div>
-          <div className="settings-search-wrap">
-            <Search size={13} />
-            <input
-              ref={searchInputRef}
-              className="settings-search-input"
-              placeholder="Find a setting"
-              value={filterQ}
-              onChange={(e) => setFilterQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  if (filterQ) setFilterQ('');
-                  else searchInputRef.current?.blur();
-                } else if (e.key === 'Enter' && visibleSections.length > 0) {
-                  setSection(visibleSections[0].id);
-                }
-              }}
-            />
-            <span className="settings-search-kbd">Ctrl+F</span>
-          </div>
+          <UiSearchInput
+            className="settings-search-wrap"
+            inputClassName="settings-search-input"
+            inputRef={searchInputRef}
+            placeholder="Find a setting"
+            kbd="Ctrl+F"
+            value={filterQ}
+            onChange={setFilterQ}
+            onClear={() => setFilterQ('')}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                if (filterQ) setFilterQ('');
+                else searchInputRef.current?.blur();
+              } else if (e.key === 'Enter' && visibleSections.length > 0) {
+                setSection(visibleSections[0].id);
+              }
+            }}
+          />
           {visibleSections.map((sec) => {
             const Icon = sec.icon;
             return (
@@ -388,12 +388,12 @@ export function SettingsPage() {
                             : 'Run Setup Wizard to create your interactive 3D Member ID Card.'}
                         </div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-                          <button className="btn btn-sm btn-primary" onClick={() => openModal('welcome')}>
-                            {s.memberFirstName ? 'Edit Member ID / Wizard' : 'Open Setup Wizard'}
-                          </button>
-                          <button className="btn btn-sm" onClick={() => openModal('profiles')}>
+                          <UiButton variant="primary" onClick={() => openModal('welcome')}>
+                            {s.memberFirstName ? 'Edit Member ID' : 'Open Setup Wizard'}
+                          </UiButton>
+                          <UiButton onClick={() => openModal('profiles')}>
                             Profiles &amp; ID Pass
-                          </button>
+                          </UiButton>
                         </div>
                       </div>
                       {s.memberFirstName && (
@@ -1015,16 +1015,17 @@ export function SettingsPage() {
                       { value: 'lmStudio', label: 'LM Studio' },
                     ]}
                   />
-                  <div className="setting-row" style={{ gap: 8 }}>
-                    <div style={{ minWidth: 130 }}>
+                  <div className="setting-row" style={{ gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 160, flex: '0 0 auto' }}>
                       <div style={{ fontWeight: 500 }}>Model Override</div>
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                        Leave blank for default / auto-detect
+                        Leave blank for default model
                       </div>
                     </div>
                     <input
                       className="field-input"
-                      placeholder="e.g. gemini-2.5-flash, gpt-4o-mini, llama3.2…"
+                      style={{ flex: '1 1 260px', minWidth: 220 }}
+                      placeholder="gemini-2.5-flash, gpt-4o-mini"
                       value={
                         s.aiSelectedModels?.[s.aiProvider] ||
                         s.aiSelectedModels?.[s.aiProvider.charAt(0).toUpperCase() + s.aiProvider.slice(1)] ||

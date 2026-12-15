@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Favicon } from '../../components/Favicon';
+import { UiButton, UiEmptyState, UiPageHeader, UiSearchInput } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
 
@@ -20,28 +21,32 @@ export function HistoryPage() {
   return (
     <div className="internal-page">
       <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <h2 style={{ fontSize: 22, fontWeight: 700 }}>History</h2>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              className="field-input"
-              style={{ width: 240 }}
-              placeholder="Search browsing history…"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            <button
-              className="btn btn-danger"
-              onClick={() => postToHost({ type: 'history_clear' })}
-            >
-              <Trash2 size={13} /> Clear History
-            </button>
-          </div>
-        </div>
+        <UiPageHeader
+          title="History"
+          count={rows.length}
+          actions={
+            <>
+              <UiSearchInput
+                width={240}
+                placeholder="Search history…"
+                value={filter}
+                onChange={setFilter}
+                onClear={() => setFilter('')}
+              />
+              <UiButton
+                variant="danger"
+                onClick={() => postToHost({ type: 'history_clear' })}
+                icon={<Trash2 size={13} strokeWidth={1.6} />}
+              >
+                Clear history
+              </UiButton>
+            </>
+          }
+        />
 
         <div className="card-section">
           {rows.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)' }}>No matching history entries.</p>
+            <UiEmptyState title="No history entries" description="Visited sites appear here as you browse." />
           ) : (
             rows.map((h) => (
               <div key={h.url} className="setting-row">

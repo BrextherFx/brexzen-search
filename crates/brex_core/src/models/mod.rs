@@ -339,6 +339,7 @@ pub enum InternalPageKind {
     Importing,
     ReleaseNotes,
     Welcome,
+    Document,
 }
 
 impl InternalPageKind {
@@ -346,6 +347,9 @@ impl InternalPageKind {
         let low = url.trim().to_ascii_lowercase();
         if low == "search://settings" || low.starts_with("search://settings/") || low == "search://preferences" {
             return Self::Settings;
+        }
+        if low == "search://doc" || low.starts_with("search://doc?") || low == "search://documents" {
+            return Self::Document;
         }
         match low.as_str() {
             "search://history" => Self::History,
@@ -372,6 +376,7 @@ impl InternalPageKind {
             Self::Importing => "Bring Things Over",
             Self::ReleaseNotes => "What's New",
             Self::Welcome => "Welcome",
+            Self::Document => "Document Reader",
         }
     }
 }
@@ -594,14 +599,38 @@ pub struct TabItem {
 }
 
 impl TabItem {
+    pub fn display_title_for_url(url: &str, internal: InternalPageKind) -> String {
+        if internal == InternalPageKind::Document {
+            if let Some(p) = crate::documents::extract_document_path_from_route(url) {
+                if let Some(name) = std::path::Path::new(&p).file_name().and_then(|n| n.to_str()) {
+                    if !name.trim().is_empty() {
+                        return name.to_string();
+                    }
+                }
+            }
+            return internal.display_title().to_string();
+        }
+        if internal != InternalPageKind::None {
+            return internal.display_title().to_string();
+        }
+        if url.trim().to_ascii_lowercase().starts_with("file://") {
+            if let Ok(parsed) = url::Url::parse(url.trim()) {
+                if let Ok(p) = parsed.to_file_path() {
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if !name.trim().is_empty() {
+                            return name.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        "New Tab".to_string()
+    }
+
     pub fn new(space_id: Uuid, url: impl Into<String>) -> Self {
         let u = url.into();
         let internal = InternalPageKind::from_url(&u);
-        let title = if internal != InternalPageKind::None {
-            internal.display_title().to_string()
-        } else {
-            "New Tab".to_string()
-        };
+        let title = Self::display_title_for_url(&u, internal);
         let now = Utc::now();
         Self {
             id: Uuid::new_v4(),

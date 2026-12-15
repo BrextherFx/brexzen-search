@@ -19,7 +19,7 @@ export function ArchiveAndImportPage({ mode }: { mode: 'archive' | 'import' }) {
     return (
       <div className="internal-page">
         <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <h2 style={{ fontSize: 22, fontWeight: 700 }}>Archived Tabs</h2>
+          <h2 style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' }}>Archived Tabs</h2>
           <div className="card-section">
             {snapshot.archive.length === 0 ? (
               <p style={{ color: 'var(--text-muted)' }}>No auto-archived tabs yet.</p>
@@ -55,7 +55,7 @@ export function ArchiveAndImportPage({ mode }: { mode: 'archive' | 'import' }) {
   return (
     <div className="internal-page">
       <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <h2 style={{ fontSize: 22, fontWeight: 700 }}>Bring Things Over & Export</h2>
+        <h2 style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' }}>Import &amp; Export</h2>
 
         <div className="card-section">
           <div style={{ fontWeight: 600 }}>Import from Installed Browsers</div>

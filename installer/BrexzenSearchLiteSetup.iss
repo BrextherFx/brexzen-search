@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.46"
+#define MyAppVersion "1.0.48"
 #endif
 #define MyAppName "Brexzen Search Lite"
 #define MyAppPublisher "Brexzen Search Contributors"
@@ -81,6 +81,38 @@ Source: "assets\wizard-logo-dark.bmp"; Flags: dontcopy
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\{#MyAppProgId}"; ValueType: string; ValueName: ""; ValueData: "Brexzen Search Lite Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\{#MyAppProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Classes\{#MyAppProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite"; ValueType: string; ValueName: ""; ValueData: "Brexzen Search Lite"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Brexzen Search Lite"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Lightweight WebView2 Space & Document browser built with Rust & React"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".doc"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".docx"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".odt"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rtf"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xls"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xlsx"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xlsm"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xlsb"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ods"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".csv"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tsv"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ppt"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pptx"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".odp"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".epub"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".md"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txt"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".json"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xml"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Brexzen Search Lite"; ValueData: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "icacls.exe"; Parameters: """{app}"" /grant ""*S-1-15-2-1:(OI)(CI)(RX)"" /grant ""*S-1-15-2-2:(OI)(CI)(RX)"" /grant ""*S-1-5-32-545:(OI)(CI)(RX)"" /T /Q"; Flags: runhidden waituntilterminated

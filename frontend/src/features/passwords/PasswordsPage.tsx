@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Download, Eye, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { UiButton, UiPageHeader } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
 
@@ -26,15 +27,19 @@ export function PasswordsPage() {
   return (
     <div className="internal-page">
       <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h2 style={{ fontSize: 22, fontWeight: 700 }}>Passwords & Autofill Vault (DPAPI)</h2>
-          <button
-            className="btn"
-            onClick={() => postToHost({ type: 'export_passwords' })}
-          >
-            <Download size={13} /> Export CSV
-          </button>
-        </div>
+        <UiPageHeader
+          title="Passwords & Autofill Vault"
+          count={snapshot.credentialsSummary.length}
+          subtitle="Encrypted locally with Windows DPAPI"
+          actions={
+            <UiButton
+              onClick={() => postToHost({ type: 'export_passwords' })}
+              icon={<Download size={13} strokeWidth={1.6} />}
+            >
+              Export CSV
+            </UiButton>
+          }
+        />
 
         <form
           className="card-section"

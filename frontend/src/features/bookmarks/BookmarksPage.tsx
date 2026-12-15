@@ -90,7 +90,7 @@ export function BookmarksPage() {
     <div className="internal-page">
       <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <h2 style={{ fontSize: 22, fontWeight: 700 }}>Bookmarks</h2>
+          <h2 style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' }}>Bookmarks</h2>
           <div style={{ display: 'flex', gap: 8 }}>
             <input
               className="field-input"

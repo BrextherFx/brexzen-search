@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.46"
+#define MyAppVersion "1.0.48"
 #endif
 #define MyAppName "Brexzen Search"
 #define MyAppPublisher "Brexzen Search Contributors"
@@ -100,6 +100,25 @@ Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabiliti
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".doc"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".docx"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".odt"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rtf"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xls"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xlsx"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xlsm"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xlsb"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ods"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".csv"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tsv"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ppt"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pptx"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".odp"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".epub"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".md"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txt"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".json"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xml"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Brexzen Search"; ValueData: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities"; Flags: uninsdeletevalue
 
 [Run]

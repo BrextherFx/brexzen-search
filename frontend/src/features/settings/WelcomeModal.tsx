@@ -349,7 +349,7 @@ export function WelcomeModal() {
             <div className="setup-id-split">
               <div className="setup-id-form">
                 <div>
-                  <h2 style={{ fontSize: 21, fontWeight: 700, letterSpacing: '-0.025em' }}>
+                  <h2 style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' }}>
                     Create your Brexzen ID
                   </h2>
                   <p style={{ color: 'var(--text-secondary)', fontSize: 12.5, marginTop: 4 }}>

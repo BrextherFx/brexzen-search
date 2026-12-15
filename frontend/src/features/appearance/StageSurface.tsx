@@ -4,7 +4,13 @@ import { AutotypeSuggestionList, getAutotypeHint } from '../../components/Autoty
 import { Favicon } from '../../components/Favicon';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
-import { hostOf, isLiveWebUrl, tabDisplayTitle } from '../../utils/browser';
+import {
+  documentDisplayAddress,
+  hostOf,
+  isDocumentRoute,
+  isLiveWebUrl,
+  tabDisplayTitle,
+} from '../../utils/browser';
 import { HomeScreen } from './HomeScreen';
 import type { OmniboxResult, TabItem, TabSplit } from '../../types/browser';
 
@@ -25,6 +31,9 @@ const PasswordsPage = lazy(() =>
 );
 const SettingsPage = lazy(() =>
   import('../settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const DocumentViewerPage = lazy(() =>
+  import('../documents/DocumentViewerPage').then((m) => ({ default: m.DocumentViewerPage })),
 );
 const WhatsNewPage = lazy(() =>
   import('../settings/WhatsNewPage').then((m) => ({ default: m.WhatsNewPage })),
@@ -50,9 +59,10 @@ function SplitPaneCard({
   const results = useBrowserStore((s) => s.omniboxResults);
   const queryOmnibox = useBrowserStore((s) => s.queryOmnibox);
   const shortUrl = tab.url
-    ? tab.url.startsWith('search://')
-      ? tab.url.replace('search://', '')
-      : (hostOf(tab.url) || tab.url).replace(/^www\./, '')
+    ? documentDisplayAddress(tab.url) ||
+      (tab.url.startsWith('search://')
+        ? tab.url.replace('search://', '')
+        : (hostOf(tab.url) || tab.url).replace(/^www\./, ''))
     : '';
   const [editingUrl, setEditingUrl] = useState(false);
   const [urlDraft, setUrlDraft] = useState(shortUrl);
@@ -209,10 +219,10 @@ function SplitPaneCard({
             </div>
           </div>
         )}
-        {!live && !tab.isSleeping && !tab.loadError && (
+        {!isDocumentRoute(tab.url) && !live && !tab.isSleeping && !tab.loadError && (
           <div className="split-pane-empty-search">
-            <div style={{ fontSize: 11, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-              Split View · Pane {paneIndex + 1}
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+              Split view · Pane {paneIndex + 1}
             </div>
             <div style={{ position: 'relative', zIndex: 30, width: 'min(440px, 92%)' }}>
               <form
@@ -319,6 +329,13 @@ function SplitPaneCard({
             >
               Wake Tab
             </button>
+          </div>
+        )}
+        {isDocumentRoute(tab.url) && !tab.isSleeping && !tab.loadError && (
+          <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+            <Suspense fallback={null}>
+              <DocumentViewerPage url={tab.url} tabId={tab.id} compact />
+            </Suspense>
           </div>
         )}
       </div>
@@ -535,6 +552,10 @@ export function StageSurface({ stageRef }: StageSurfaceProps) {
 
     if (activeSplit && activeSplit.tabIds.length > 1) {
       return <SplitViewContainer split={activeSplit} tabs={snapshot.tabs} engineLabel={engLabel} />;
+    }
+
+    if (isDocumentRoute(activeTab.url)) {
+      return <DocumentViewerPage url={activeTab.url} tabId={activeTab.id} />;
     }
 
     if (activeTab.isSleeping) {

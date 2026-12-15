@@ -552,7 +552,7 @@ export function BrexMemberIdCard({
                   ))}
                 </div>
                 <div className="idc-ed-back-meta">
-                  <span>{preview ? 'DRAFT · V1.0.46' : 'BREXZEN v1.0.46'}</span>
+                  <span>{preview ? 'DRAFT · V1.0.48' : 'BREXZEN v1.0.48'}</span>
                   <span>{serial}</span>
                 </div>
               </div>
@@ -567,45 +567,47 @@ export function BrexMemberIdCard({
       </div>
 
       <div className="idc-controls">
-        <button
-          type="button"
-          className="btn btn-sm idc-flip-btn"
-          onClick={() => setFlipped((f) => !f)}
-        >
-          <RefreshCw size={12} /> Flip ID
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm idc-share-btn"
-          title="Copy editorial ID card PNG to clipboard"
-          onClick={() => void handleShareOrExport('share')}
-        >
-          {shareState === 'copied' ? (
-            <>
-              <Check size={12} /> Copied PNG
-            </>
-          ) : (
-            <>
-              <Share2 size={12} /> Share Card
-            </>
-          )}
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm idc-download-btn"
-          title="Download 1080×1600 editorial ID card PNG"
-          onClick={() => void handleShareOrExport('download')}
-        >
-          {shareState === 'saved' ? (
-            <>
-              <Check size={12} /> Saved
-            </>
-          ) : (
-            <>
-              <Download size={12} /> PNG
-            </>
-          )}
-        </button>
+        <div className="idc-actions-row">
+          <button
+            type="button"
+            className="btn btn-sm idc-flip-btn"
+            onClick={() => setFlipped((f) => !f)}
+          >
+            <RefreshCw size={12} strokeWidth={1.6} /> Flip ID
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm idc-share-btn"
+            title="Copy member pass PNG to clipboard"
+            onClick={() => void handleShareOrExport('share')}
+          >
+            {shareState === 'copied' ? (
+              <>
+                <Check size={12} strokeWidth={1.6} /> Copied
+              </>
+            ) : (
+              <>
+                <Share2 size={12} strokeWidth={1.6} /> Share
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm idc-download-btn"
+            title="Download 1080×1600 member pass PNG"
+            onClick={() => void handleShareOrExport('download')}
+          >
+            {shareState === 'saved' ? (
+              <>
+                <Check size={12} strokeWidth={1.6} /> Saved
+              </>
+            ) : (
+              <>
+                <Download size={12} strokeWidth={1.6} /> PNG
+              </>
+            )}
+          </button>
+        </div>
         <div className="idc-finish-pills" role="group" aria-label="ID Card Finish">
           <button
             type="button"

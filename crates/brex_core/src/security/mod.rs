@@ -289,18 +289,44 @@ impl UrlClassifier {
         static HOST_DOMAIN_RE: OnceLock<Regex> = OnceLock::new();
 
         let trimmed = input.trim();
-        if trimmed.is_empty() || trimmed.contains(' ') {
+        if trimmed.is_empty() {
             return None;
         }
 
+        let unquoted = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+            trimmed[1..trimmed.len() - 1].trim()
+        } else {
+            trimmed
+        };
+        let bytes = unquoted.as_bytes();
+        let is_win_drive = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/');
+        let is_unc = unquoted.starts_with("\\\\");
+        if is_win_drive || is_unc {
+            if let Ok(file_url) = Url::from_file_path(std::path::Path::new(unquoted)) {
+                return Some(file_url.to_string());
+            }
+        }
+
         let lower = trimmed.to_ascii_lowercase();
+        if lower == "search://doc" || lower == "search://documents" || lower.starts_with("search://doc?") {
+            let suffix = &trimmed["search://".len()..];
+            return Some(format!("search://{suffix}"));
+        }
+        if lower.starts_with("file://") {
+            return Some(trimmed.replace(' ', "%20"));
+        }
+
+        if trimmed.contains(' ') {
+            return None;
+        }
+
         if lower.starts_with("search://") {
             return Some(lower);
         }
-        if lower.starts_with("about:")
-            || lower.starts_with("file://")
-            || lower.starts_with("mailto:")
-        {
+        if lower.starts_with("about:") || lower.starts_with("mailto:") {
             return Some(trimmed.to_string());
         }
 
@@ -327,9 +353,11 @@ impl UrlClassifier {
                 const NON_DOMAIN_EXTS: &[&str] = &[
                     "js", "ts", "tsx", "jsx", "mjs", "cjs", "py", "rb", "php", "java", "c", "cpp",
                     "h", "hpp", "cs", "css", "scss", "sass", "less", "html", "htm", "json", "yaml",
-                    "yml", "toml", "xml", "sql", "sh", "ps1", "bat", "cmd", "txt", "csv", "log",
-                    "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "mp4", "mp3", "wav", "zip",
-                    "tar", "gz", "7z", "rar", "exe", "dll", "dmg", "apk", "ipa",
+                    "yml", "toml", "xml", "sql", "sh", "ps1", "bat", "cmd", "txt", "csv", "tsv",
+                    "log", "md", "markdown", "pdf", "doc", "docx", "docm", "xls", "xlsx", "xlsm",
+                    "xlsb", "ods", "ppt", "pptx", "pptm", "odp", "odt", "rtf", "epub", "png",
+                    "jpg", "jpeg", "gif", "svg", "webp", "mp4", "mp3", "wav", "zip", "tar", "gz",
+                    "7z", "rar", "exe", "dll", "dmg", "apk", "ipa",
                 ];
                 if NON_DOMAIN_EXTS.contains(&last_label.as_str()) {
                     return None;

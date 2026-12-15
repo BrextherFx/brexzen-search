@@ -3,6 +3,7 @@
 
 mod agent;
 mod commands;
+mod docs;
 mod messages;
 mod scripts;
 mod tabs;
@@ -65,6 +66,7 @@ pub struct AppState {
     pub(super) default_browser_cache: RwLock<(bool, std::time::Instant)>,
     pub(super) hello_available_cache: bool,
     pub sleeping_since: RwLock<HashMap<Uuid, chrono::DateTime<Utc>>>,
+    pub doc_sheets_cache: Mutex<HashMap<String, Vec<brex_core::documents::DocumentSheet>>>,
 }
 
 impl AppState {
@@ -229,6 +231,7 @@ impl AppState {
             default_browser_cache: RwLock::new((is_default, std::time::Instant::now())),
             hello_available_cache: hello_avail,
             sleeping_since: RwLock::new(HashMap::new()),
+            doc_sheets_cache: Mutex::new(HashMap::new()),
         })
     }
 

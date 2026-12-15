@@ -121,7 +121,7 @@ fun ManagementHubScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text("Software & Browser Manager", fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
+                    Text("Software & Browser Manager", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                     Text(section.subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onClose) {
@@ -279,7 +279,7 @@ fun ManagementHubScreen(
                                         singleLine = true,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    Button(onClick = { vm.createSpace(spName, "🚀", "#3EB489", false); spName = "" }) {
+                                    Button(onClick = { vm.createSpace(spName, "S", "#3EB489", false); spName = "" }) {
                                         Text("Add")
                                     }
                                 }
@@ -498,6 +498,9 @@ fun ManagementHubScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(dl.fileName, fontWeight = FontWeight.Bold)
                                             Text("${dl.status} · ${dl.mimeType}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        TextButton(onClick = { vm.openDownloadEntry(context, dl) }) {
+                                            Text("Open")
                                         }
                                         IconButton(onClick = { vm.removeDownloadRecord(dl.id) }) {
                                             Icon(Icons.Rounded.Delete, null)
@@ -809,7 +812,7 @@ private fun ManageMetricCard(label: String, value: String, modifier: Modifier) {
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
+            Text(value, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
             Text(label, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

@@ -351,7 +351,18 @@ impl AppState {
                         new_tab = false;
                     }
                 }
-                self.open_or_navigate_tab(q, new_tab, priv_flag, shift, space_id);
+                let tid = self.open_or_navigate_tab(q, new_tab, priv_flag, shift, space_id);
+                let navigated_url = self
+                    .inner
+                    .read()
+                    .unwrap()
+                    .snapshot
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .map(|t| t.url.clone())
+                    .unwrap_or_default();
+                self.sync_pdf_ai_context_if_needed(tid, &navigated_url);
             }
             "omnibox_query" => {
                 let q = msg.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -386,6 +397,29 @@ impl AppState {
                 }
             }
             "download_open" => {
+                if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let path = self
+                        .inner
+                        .read()
+                        .unwrap()
+                        .snapshot
+                        .downloads
+                        .iter()
+                        .find(|d| d.id == id)
+                        .map(|d| d.destination_path.clone());
+                    if let Some(p) = path {
+                        let pb = std::path::Path::new(&p);
+                        if pb.exists() {
+                            if Self::can_open_in_browser(pb) {
+                                self.open_local_path(pb, true);
+                            } else {
+                                let _ = std::process::Command::new("explorer.exe").arg(&p).spawn();
+                            }
+                        }
+                    }
+                }
+            }
+            "download_open_external" => {
                 if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     let path = self
                         .inner
@@ -2800,6 +2834,45 @@ impl AppState {
                     _ => return,
                 };
                 self.emit(HostCommand::WindowAction(WindowCmd::DragResize(ht)));
+            }
+            "load_document" => {
+                let path = msg.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let tid = msg
+                    .get("tabId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok());
+                self.load_and_push_document(path, tid);
+            }
+            "eval_excel_formula" => {
+                let path = msg.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let sheet_idx = msg.get("sheetIndex").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let row = msg.get("row").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let col = msg.get("col").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let formula = msg.get("formula").and_then(|v| v.as_str()).unwrap_or("");
+                let req_id = msg.get("reqId").and_then(|v| v.as_str());
+                self.eval_excel_formula(path, sheet_idx, row, col, formula, req_id);
+            }
+            "open_document_dialog" => {
+                self.emit(HostCommand::ShowOpenFileDialog);
+            }
+            "open_document_file" => {
+                let in_new_tab = msg.get("newTab").and_then(|v| v.as_bool()).unwrap_or(true);
+                if let Some(disk_path) = msg
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                {
+                    let p = std::path::Path::new(disk_path);
+                    if p.exists() {
+                        self.open_local_path(p, in_new_tab);
+                    }
+                } else if let (Some(name), Some(b64)) = (
+                    msg.get("name").and_then(|v| v.as_str()),
+                    msg.get("base64").and_then(|v| v.as_str()),
+                ) {
+                    self.save_and_open_dropped_document(name, b64, in_new_tab);
+                }
             }
             "quit_confirmed" => {
                 self.persist_all();

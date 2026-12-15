@@ -7,10 +7,10 @@
 **Fast, spatial Windows & Android browser powered by Rust, Chromium / WebView2, React, and Jetpack Compose.**
 
 <p>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.46"><img src="https://img.shields.io/badge/Release-v1.0.46-6366f1?style=flat-square&logo=github" alt="Release v1.0.46" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.46"><img src="https://img.shields.io/badge/Windows_Lite-4.56_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.56 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.46"><img src="https://img.shields.io/badge/Windows_Chromium-128.51_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 128.51 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.46"><img src="https://img.shields.io/badge/Android_APK-2.15_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.15 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Release-v1.0.48-3b74e8?style=flat-square&logo=github" alt="Release v1.0.48" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Windows_Lite-4.80_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.80 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Windows_Chromium-128.73_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 128.73 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Android_APK-2.23_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.23 MB" /></a>
   <img src="https://img.shields.io/badge/Stack-Rust_%2B_React_%2B_Compose-18181b?style=flat-square" alt="Rust + React + Jetpack Compose" />
 </p>
 
@@ -18,7 +18,7 @@
   <a href="#download">Download</a> ·
   <a href="#visual-tour">Visual Tour</a> ·
   <a href="#features">Features</a> ·
-  <a href="#whats-new-in-v1046">What's New</a> ·
+  <a href="#whats-new-in-v1048">What's New</a> ·
   <a href="#size--performance-engineering">Size Optimization</a> ·
   <a href="#build-from-source">Build from Source</a>
 </p>
@@ -38,13 +38,13 @@
 
 ## Download
 
-All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.46 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.46) page.
+All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.48 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48) page.
 
 | Edition | Platform & Engine | Installer / APK | Portable ZIP | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.46-win-x64.exe` (**4.56 MB**) | `BrexzenSearchLite-1.0.46-win-x64-portable.zip` (**2.58 MB**) | Ultra-fast zero-click desktop install (`5.38 MB` exe) |
-| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.46-win-x64.exe` (**128.51 MB**) | `BrexzenSearch-1.0.46-win-x64-portable.zip` (**176.04 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
-| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.46.apk` (**2.15 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
+| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.48-win-x64.exe` (**4.80 MB**) | `BrexzenSearchLite-1.0.48-win-x64-portable.zip` (**2.92 MB**) | Fast zero-button desktop install (`6.08 MB` exe) |
+| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.48-win-x64.exe` (**128.73 MB**) | `BrexzenSearch-1.0.48-win-x64-portable.zip` (**176.40 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
+| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.48.apk` (**2.23 MB**) | — | Mobile browsing, Shield, Documents & Excel formula engine |
 
 ---
 
@@ -65,28 +65,31 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/color-dial.png" alt="OKLab Space Color & Theme Dial" width="100%" /><br />
-      <strong>Perceptual OKLab 0–11 Rotary Color Dial</strong><br />
-      <sub>Right-anchored frosted tint dial, 8 paired swatches, Auto/Dark/Light look &amp; glass controls.</sub>
+      <img src="docs/screenshots/excel-studio.png" alt="Brexzen Search Excel Formula Engine & Document Studio" width="100%" /><br />
+      <strong>Excel Formula Engine &amp; Document Studio</strong><br />
+      <sub>Live <code>fx</code> evaluator, uncached formula calculation, 80+ documented functions, column quick-stats &amp; PDF/Word/Slides reading.</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/decks-studio.png" alt="Brexzen Search Decks Studio" width="100%" /><br />
-      <strong>Decks Studio &amp; Encrypted AI Sidecar</strong><br />
-      <sub>Synthesize active workspace tabs into editable slide decks alongside local or cloud AI.</sub>
+      <strong>Decks Studio &amp; Component UI</strong><br />
+      <sub>Synthesize active workspace tabs into editable slide decks on calm Graphite/Ink surfaces with tabular numerals.</sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## What's New in v1.0.46
+## What's New in v1.0.48
 
-- **Zero-Button Auto-Installing Setup UI (`shared-setup-ui.iss`, `BrexzenSearchSetup.iss`, `BrexzenSearchLiteSetup.iss`):** Redesigned both Windows installers into a clean, minimalist centered window (`380×430`) displaying only the obsidian-violet 3D silver `B` logo, **`Installing...`** + **`Preparing your new browser!`**, a sleek 3px progress bar over a subtle frosted footer strip, zero wizard buttons, automatic Desktop shortcut creation, automatic LPAC ACL configuration, and automatic browser launch on completion—trimming installer size to **`4.56 MB`** (Lite) and **`128.51 MB`** (Standalone).
-- **Minimal In-App Onboarding Setup (`WelcomeModal.tsx`, `modals.css`):** Replaced legacy boxed onboarding cards and multi-pill headers with a clean studio card (`640px` expanding smoothly to `820px` for the 3D Member ID Pass), minimalist 4-bar top progress segments, hairline preference rows, and clean centered brand presentation.
-- **Cross-Platform `v1.0.46` Alignment & Verification:** Verified `BrexzenSearch-Android-1.0.46.apk` (`2.15 MB`, `testDebugUnitTest` + `assembleRelease`), Windows Lite live auto-install + Desktop shortcut + auto-launch verification (`16/16` unit tests, smoke check), Windows Standalone Chromium (`16/16` + `57/57` CDP E2E checks, 0 console/runtime errors), and Windows Defender scans on both installers.
+- **Complete Excel Formula Engine & Workbench (`excel_eval.rs`, `ExcelFormulaEngine.kt`, `DocumentViewerPage.tsx`, `DocumentReaderOverlay.kt`):** Added a pure-Rust (`brex_core::excel_eval`) and pure-Kotlin (`ExcelFormulaEngine`) Excel formula tokenizer, recursive-descent AST evaluator, and 80+ function catalog spanning Math & Trig (`SUM`, `SUMIF`, `SUMIFS`, `SUMPRODUCT`, `ROUND`, `ABS`, `SQRT`, `POWER`, `MOD`), Statistical (`AVERAGE`, `AVERAGEIF`, `COUNT`, `COUNTA`, `COUNTIF`, `MIN`, `MAX`, `MEDIAN`, `STDEV.S`, `VAR.S`), Logical (`IF`, `IFS`, `AND`, `OR`, `NOT`, `XOR`, `IFERROR`, `IFNA`), Lookup & Reference (`VLOOKUP`, `HLOOKUP`, `XLOOKUP`, `INDEX`, `MATCH`, `CHOOSE`, `ROW`, `COLUMN`), Text (`CONCAT`, `TEXTJOIN`, `LEFT`, `RIGHT`, `MID`, `LEN`, `LOWER`, `UPPER`, `PROPER`, `TRIM`, `FIND`, `SEARCH`, `SUBSTITUTE`, `VALUE`), Date & Time (`TODAY`, `NOW`, `DATE`, `YEAR`, `MONTH`, `DAY`, `DAYS`), Financial (`PMT`, `FV`, `PV`, `NPV`), and Information functions. Automatically computes uncached `<f>` worksheet cells, includes a live Name Box + `fx` Formula Bar with instant evaluation over native IPC, **Show fx** cell toggle, searchable Functions explorer drawer, and column Quick-Stats footer (`Count`, `Sum`, `Average`, `Min`, `Max`, `Formulas`).
+- **Universal Document Studio (`documents.rs`, `docs.rs`, `DocumentEngine.kt`):** Open PDFs (`Visual PDF` + `Reader Text` toggle & Android `PdfRenderer`), Word (`.docx`, `.doc`, `.odt`, `.rtf`), Excel/Sheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.csv`, `.tsv`), PowerPoint (`.pptx`, `.ppt`, `.odp`), EPUB eBooks, Markdown, JSON, XML, and source files directly in browser tabs or side-by-side Split View panes, with drag-and-drop staging and Ask AI context sync.
+- **Component-Driven UI Redesign with `unslop` & UI Bug Fixes:** Refactored desktop (`frontend/src/components/ui/UiPrimitives.tsx`) and Android (`BrexUiComponents.kt`) screens onto shared reusable UI primitives guided by [`unslop`](https://github.com/heydamir/unslop) (by `@heydamir`, CC BY 4.0) — Graphite/Ink surfaces, hairline borders, single accent per screen, weight cap (`400–600`), `tabular-nums` alignment, and sentence case hierarchy. Fixed Member ID compact action-button wrapping in `Settings > General`, fixed `Model Override` placeholder clipping in Settings & AI Side Panel, cleaned Decks Studio & Split View empty panes, and removed emoji placeholders from Android navigation/spaces.
 
 <details>
-<summary><strong>Previous Releases: v1.0.45, v1.0.44, v1.0.43, v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+<summary><strong>Previous Releases: v1.0.46, v1.0.45, v1.0.44, v1.0.43, v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+
+### v1.0.46 — Zero-Button Auto-Installing Windows Setup & Minimal In-App Onboarding
+- Simplified Windows installers (`BrexzenSearchSetup`, `BrexzenSearchLiteSetup`) to zero-button auto-installing windows with automatic Desktop shortcut creation and refreshed `WelcomeModal.tsx`.
 
 ### v1.0.45 — Normal-User Execution, Multi-Monitor `SC_RESTORE` & Tab Hydration
 - **Multi-Monitor `SC_RESTORE` & Borderless Client Frame Fix (`win32/mod.rs`, `brex_chromium/src/host.rs`, `webview_lite.rs`):** Fixed `WM_NCCALCSIZE` calling `MonitorFromWindow` instead of `MonitorFromRect(&proposed)` while restoring from a minimized `(-32000, -32000)` window rect, which previously mapped maximized client coordinates onto an adjacent monitor (`(-1920, 0)` on dual-monitor setups) and left restored windows transparent/unpainted until elevated; added `IsIconic` and `rcWork` intersection guards, `SC_RESTORE` `SWP_FRAMECHANGED` foreground sync, and live child HWND screen-origin checks across both Standalone Chromium and Windows Lite.
@@ -137,19 +140,19 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 ## Size & Performance Engineering
 
-Brexzen Search pairs a ~4.56 MB **Windows Lite** WebView2 setup with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `308.95 KB` / `94.67 KB` gzip), and Android R8 shrinking:
+Brexzen Search pairs a ~4.80 MB **Windows Lite** WebView2 setup with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `311.99 KB` / `95.64 KB` gzip), and Android R8 shrinking:
 
-| Artifact (`v1.0.46`) | Unpacked / Binary Size | Installer / Package Size |
+| Artifact (`v1.0.48`) | Unpacked / Binary Size | Installer / Package Size |
 | :--- | ---: | ---: |
-| **Windows Lite (`BrexzenSearchLite`)** | **5.38 MB** (`5,644,800` B) `.exe` | **4.56 MB** Setup / **2.58 MB** ZIP |
-| **Windows Standalone CEF (`BrexzenSearch`)** | **4.02 MB** `.exe` + **5.97 MB** `.dll` | **128.51 MB** Setup / **176.04 MB** ZIP |
-| **Android Release APK (`BrexzenSearch-Android`)** | **2.15 MB** (`2,256,778` B) signed APK | — |
+| **Windows Lite (`BrexzenSearchLite`)** | **6.08 MB** (`6,370,304` B) `.exe` | **4.80 MB** Setup / **2.92 MB** ZIP |
+| **Windows Standalone CEF (`BrexzenSearch`)** | **4.02 MB** `.exe` + **6.75 MB** `.dll` | **128.73 MB** Setup / **176.40 MB** ZIP |
+| **Android Release APK (`BrexzenSearch-Android`)** | **2.23 MB** (`2,339,594` B) signed APK | — |
 
 ---
 
 ## Build from Source
 
-### Windows 10/11 x64 — Lite Edition (WebView2, ~4.56 MB Setup)
+### Windows 10/11 x64 — Lite Edition (WebView2, ~4.80 MB Setup)
 Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer packaging).
 
 ```powershell

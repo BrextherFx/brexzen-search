@@ -1,5 +1,6 @@
 import { ExternalLink, FolderOpen, Trash2 } from 'lucide-react';
 import { ArcProgressBar } from '../../components/ArcProgressBar';
+import { UiButton, UiEmptyState, UiPageHeader } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
 import { formatBytes } from '../../utils/browser';
@@ -11,19 +12,23 @@ export function DownloadsPage() {
   return (
     <div className="internal-page">
       <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h2 style={{ fontSize: 22, fontWeight: 700 }}>Downloads</h2>
-          <button
-            className="btn btn-danger"
-            onClick={() => postToHost({ type: 'download_clear' })}
-          >
-            <Trash2 size={13} /> Clear Finished
-          </button>
-        </div>
+        <UiPageHeader
+          title="Downloads"
+          count={snapshot.downloads.length}
+          actions={
+            <UiButton
+              variant="danger"
+              onClick={() => postToHost({ type: 'download_clear' })}
+              icon={<Trash2 size={13} strokeWidth={1.6} />}
+            >
+              Clear finished
+            </UiButton>
+          }
+        />
 
         <div className="card-section">
           {snapshot.downloads.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)' }}>No downloads recorded yet.</p>
+            <UiEmptyState title="No downloads yet" description="Files downloaded in Brexzen Search appear here." />
           ) : (
             snapshot.downloads.map((d) => (
               <div key={d.id} className="setting-row" style={{ alignItems: 'center' }}>

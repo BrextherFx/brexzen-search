@@ -52,7 +52,7 @@ impl AppState {
                     if let Some(u) =
                         UrlClassifier::try_normalize_navigable_url(trimmed, g.settings.try_https_first)
                     {
-                        target_url = u;
+                        target_url = Self::rewrite_file_url_if_doc(&u).unwrap_or(u);
                     } else {
                         let engine = if shift_held {
                             g.settings
@@ -139,9 +139,11 @@ impl AppState {
                     t.url = target_url.clone();
                     t.internal_page = InternalPageKind::from_url(&target_url);
                     if t.internal_page != InternalPageKind::None {
-                        t.title = t.internal_page.display_title().to_string();
+                        t.title = TabItem::display_title_for_url(&target_url, t.internal_page);
                     } else if target_url.is_empty() {
                         t.title = "New Tab".to_string();
+                    } else if target_url.to_ascii_lowercase().starts_with("file://") {
+                        t.title = TabItem::display_title_for_url(&target_url, t.internal_page);
                     }
                     t.is_sleeping = false;
                     t.load_error = None;
@@ -650,6 +652,7 @@ impl AppState {
             let normalized_second = match second_url.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(raw_second) => {
                     UrlClassifier::try_normalize_navigable_url(raw_second, g.settings.try_https_first)
+                        .map(|u| Self::rewrite_file_url_if_doc(&u).unwrap_or(u))
                         .unwrap_or_else(|| raw_second.to_string())
                 }
                 None if g.settings.split_opens_search => String::new(),

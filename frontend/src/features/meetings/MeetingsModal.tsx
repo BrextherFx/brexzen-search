@@ -18,8 +18,8 @@ export function MeetingsModal() {
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
-            <Calendar size={16} style={{ color: 'var(--accent)' }} /> Better Meetings &amp; Split Presets
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+            <Calendar size={16} strokeWidth={1.6} style={{ color: 'var(--accent)' }} /> Meetings &amp; Split Presets
           </span>
           <button className="icon-btn" onClick={closeAllModals}>
             <X size={15} />

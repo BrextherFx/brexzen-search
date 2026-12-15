@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { postToHost } from '../services/ipc';
 import type { BrowserStateSnapshot, ModalKind, OmniboxResult } from '../types/browser';
+import type {
+  DocumentEntryState,
+  ExcelEvalResult,
+  ExcelFunctionDef,
+  ParsedDocument,
+} from '../types/documents';
 
 export interface OmniboxContext {
   newTab?: boolean;
@@ -26,6 +32,9 @@ interface BrowserStore {
   dragTabId: string | null;
   contextMenu: TabContextMenuState | null;
   settingsSection: string;
+  documentsByPath: Record<string, DocumentEntryState>;
+  excelFunctions: ExcelFunctionDef[];
+  lastExcelEval: ExcelEvalResult | null;
 
   applyHostMessage: (msg: Record<string, unknown>) => void;
   openModal: (modal: ModalKind, ctx?: OmniboxContext) => void;
@@ -35,6 +44,15 @@ interface BrowserStore {
   setContextMenu: (cm: TabContextMenuState | null) => void;
   setDragTabId: (id: string | null) => void;
   setSettingsSection: (sec: string) => void;
+  requestDocumentLoad: (path: string, tabId?: string | null) => void;
+  evalExcelFormula: (opts: {
+    path: string;
+    sheetIndex: number;
+    row?: number;
+    col?: number;
+    formula: string;
+    reqId?: string;
+  }) => void;
 }
 
 export const useBrowserStore = create<BrowserStore>((set, get) => ({
@@ -49,9 +67,60 @@ export const useBrowserStore = create<BrowserStore>((set, get) => ({
   dragTabId: null,
   contextMenu: null,
   settingsSection: 'general',
+  documentsByPath: {},
+  excelFunctions: [],
+  lastExcelEval: null,
 
   applyHostMessage: (msg) => {
     const t = typeof msg.type === 'string' ? msg.type : '';
+    if (t === 'document_loaded' && typeof msg.path === 'string' && msg.document) {
+      const pathKey = msg.path;
+      const doc = msg.document as ParsedDocument;
+      const prev = { ...get().documentsByPath };
+      prev[pathKey] = { status: 'ready', doc, updatedAt: Date.now() };
+      const keys = Object.keys(prev);
+      if (keys.length > 8) {
+        keys
+          .sort((a, b) => prev[a].updatedAt - prev[b].updatedAt)
+          .slice(0, keys.length - 8)
+          .forEach((k) => delete prev[k]);
+      }
+      const catalog = Array.isArray(msg.excelFunctions)
+        ? (msg.excelFunctions as ExcelFunctionDef[])
+        : get().excelFunctions;
+      set({ documentsByPath: prev, excelFunctions: catalog });
+      return;
+    }
+    if (t === 'excel_eval_result' && typeof msg.formula === 'string') {
+      set({
+        lastExcelEval: {
+          path: String(msg.path || ''),
+          sheetIndex: Number(msg.sheetIndex || 0),
+          row: Number(msg.row || 0),
+          col: Number(msg.col || 0),
+          formula: String(msg.formula || ''),
+          reqId: typeof msg.reqId === 'string' ? msg.reqId : null,
+          ok: Boolean(msg.ok),
+          value: typeof msg.value === 'string' ? msg.value : null,
+          error: typeof msg.error === 'string' ? msg.error : null,
+        },
+      });
+      return;
+    }
+    if (t === 'document_error' && typeof msg.path === 'string') {
+      const pathKey = msg.path;
+      set({
+        documentsByPath: {
+          ...get().documentsByPath,
+          [pathKey]: {
+            status: 'error',
+            error: typeof msg.error === 'string' ? msg.error : 'Unable to open document.',
+            updatedAt: Date.now(),
+          },
+        },
+      });
+      return;
+    }
     if (t === 'hover_link') {
       const snap = get().snapshot;
       if (snap) {
@@ -162,4 +231,26 @@ export const useBrowserStore = create<BrowserStore>((set, get) => ({
   setContextMenu: (contextMenu) => set({ contextMenu }),
   setDragTabId: (dragTabId) => set({ dragTabId }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
+  requestDocumentLoad: (path, tabId) => {
+    const key = path.trim();
+    if (!key) return;
+    set({
+      documentsByPath: {
+        ...get().documentsByPath,
+        [key]: { status: 'loading', updatedAt: Date.now() },
+      },
+    });
+    postToHost({ type: 'load_document', path: key, tabId: tabId || null });
+  },
+  evalExcelFormula: ({ path, sheetIndex, row = 0, col = 0, formula, reqId }) => {
+    postToHost({
+      type: 'eval_excel_formula',
+      path,
+      sheetIndex,
+      row,
+      col,
+      formula,
+      reqId: reqId || `fx-${Date.now()}`,
+    });
+  },
 }));

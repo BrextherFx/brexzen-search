@@ -8,9 +8,34 @@ export function WhatsNewPage() {
       <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
-          <h2 style={{ fontSize: 24, fontWeight: 700 }}>
-            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.44'}
+          <h2 style={{ fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>
+            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.48'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Excel Formula Engine (90+ Functions) &amp; Component UI Redesign (v1.0.48)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Added full Excel formula parsing and live evaluation on Windows &amp; Android across Math/Trig,
+            Statistical, Logical, Lookup (<code>VLOOKUP</code>, <code>XLOOKUP</code>, <code>INDEX/MATCH</code>),
+            Text, Date/Time, Financial (<code>PMT</code>, <code>FV</code>, <code>PV</code>, <code>NPV</code>),
+            and Info functions — including automatic calculation of uncached <code>&lt;f&gt;</code> cells, an interactive
+            <code>fx</code> Formula Bar, <strong>Show fx</strong> toggle, live column quick-stats footer, and searchable
+            Functions catalog. Rebuilt shell and mobile UIs on reusable primitives guided by{' '}
+            <code>unslop</code> (by @heydamir, CC BY 4.0) with tabular numerals, clean Graphite/Ink surfaces, and fixed
+            Member Pass &amp; Settings layout bugs.
+          </p>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Universal Document Studio — PDF, Word, Excel, PowerPoint, EPUB &amp; Code (v1.0.47)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Open PDFs, Microsoft Word (<code>.docx</code>, <code>.doc</code>, <code>.odt</code>, <code>.rtf</code>),
+            multi-sheet Excel spreadsheets (<code>.xlsx</code>, <code>.xls</code>, <code>.xlsm</code>, <code>.xlsb</code>,
+            <code>.ods</code>, <code>.csv</code>, <code>.tsv</code>), PowerPoint decks (<code>.pptx</code>, <code>.ppt</code>,
+            <code>.odp</code>), EPUB eBooks, Markdown, JSON, XML, and source files directly inside tabs or Split View panes —
+            with offline reading themes, cell inspection &amp; CSV export, PDF Visual + Reader Mode toggle, and built-in Ask AI summarization.
+          </p>
         </div>
 
         <div className="card-section">

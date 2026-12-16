@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.brexther.brexsearch.BuildConfig
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -135,7 +136,7 @@ fun SetupGuideOverlay(
                     ) {
                         Column {
                             Text("Brexzen Search Android", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White)
-                            Text("Setup Guide · v1.0.48", fontSize = 11.5.sp, color = Color(0xFFA1A1AA))
+                            Text("Setup Guide · v${BuildConfig.VERSION_NAME.substringBefore("-")}", fontSize = 11.5.sp, color = Color(0xFFA1A1AA))
                         }
                         TextButton(onClick = onSkip) {
                             Text("Skip Setup", color = Color(0xFF93C5FD))

@@ -17,11 +17,39 @@ pub struct ProtocolRegistrationService;
 
 impl ProtocolRegistrationService {
     #[cfg(windows)]
-    const APP_NAME: &'static str = "Brexzen Search";
+    const APP_NAME_FULL: &'static str = "Brexzen Search";
     #[cfg(windows)]
-    const PROG_ID_HTTP: &'static str = "BrexzenSearchHTML";
+    const APP_NAME_LITE: &'static str = "Brexzen Search Lite";
+    #[cfg(windows)]
+    const PROG_ID_FULL: &'static str = "BrexzenSearchHTML";
+    #[cfg(windows)]
+    const PROG_ID_LITE: &'static str = "BrexzenSearchLiteHTML";
     #[cfg(not(windows))]
     const DESKTOP_ID: &'static str = "brexzen-search.desktop";
+
+    #[cfg(windows)]
+    fn edition_identity(exe_path: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+        let exe_name = std::path::Path::new(exe_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if exe_name.contains("lite") {
+            (
+                Self::APP_NAME_LITE,
+                Self::PROG_ID_LITE,
+                r"Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities",
+                "Brexzen Search Lite Web Document",
+            )
+        } else {
+            (
+                Self::APP_NAME_FULL,
+                Self::PROG_ID_FULL,
+                r"Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities",
+                "Brexzen Search Web Document",
+            )
+        }
+    }
 
     pub fn is_default_http_browser() -> bool {
         #[cfg(windows)]
@@ -31,7 +59,13 @@ impl ProtocolRegistrationService {
                 return false;
             };
             let prog_id: Result<String, _> = key.get_value("ProgId");
-            matches!(prog_id, Ok(ref p) if p.eq_ignore_ascii_case(Self::PROG_ID_HTTP))
+            let current_prog = std::env::current_exe()
+                .ok()
+                .map(|p| Self::edition_identity(&p.to_string_lossy()).1);
+            matches!(prog_id, Ok(ref p) if match current_prog {
+                Some(expected) => p.eq_ignore_ascii_case(expected),
+                None => p.eq_ignore_ascii_case(Self::PROG_ID_FULL) || p.eq_ignore_ascii_case(Self::PROG_ID_LITE),
+            })
         }
         #[cfg(not(windows))]
         {
@@ -57,39 +91,44 @@ impl ProtocolRegistrationService {
         }
         #[cfg(windows)]
         {
+            let (app_name, prog_id, cap_path, doc_label) = Self::edition_identity(exe_path);
             let hkcu = RegKey::predef(HKEY_CURRENT_USER);
 
-            let (prog_key, _) = hkcu.create_subkey(format!(r"Software\Classes\{}", Self::PROG_ID_HTTP))?;
-            prog_key.set_value("", &"Brexzen Search Web Document")?;
+            let (prog_key, _) = hkcu.create_subkey(format!(r"Software\Classes\{prog_id}"))?;
+            prog_key.set_value("", &doc_label)?;
             let (icon_key, _) = prog_key.create_subkey("DefaultIcon")?;
             icon_key.set_value("", &format!("\"{exe_path}\",0"))?;
             let (cmd_key, _) = prog_key.create_subkey(r"shell\open\command")?;
             cmd_key.set_value("", &format!("\"{exe_path}\" \"%1\""))?;
 
-            let cap_path = r"Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities";
             let (caps, _) = hkcu.create_subkey(cap_path)?;
             caps.set_value("ApplicationDescription", &"Spatial, private browser powered by Rust, Chromium & React")?;
             caps.set_value("ApplicationIcon", &format!("\"{exe_path}\",0"))?;
-            caps.set_value("ApplicationName", &Self::APP_NAME)?;
+            caps.set_value("ApplicationName", &app_name)?;
 
             let (urls, _) = caps.create_subkey("URLAssociations")?;
-            urls.set_value("http", &Self::PROG_ID_HTTP)?;
-            urls.set_value("https", &Self::PROG_ID_HTTP)?;
-            urls.set_value("mailto", &Self::PROG_ID_HTTP)?;
+            urls.set_value("http", &prog_id)?;
+            urls.set_value("https", &prog_id)?;
 
             let (files, _) = caps.create_subkey("FileAssociations")?;
-            files.set_value(".htm", &Self::PROG_ID_HTTP)?;
-            files.set_value(".html", &Self::PROG_ID_HTTP)?;
-            files.set_value(".pdf", &Self::PROG_ID_HTTP)?;
-            files.set_value(".svg", &Self::PROG_ID_HTTP)?;
-            files.set_value(".webp", &Self::PROG_ID_HTTP)?;
+            files.set_value(".htm", &prog_id)?;
+            files.set_value(".html", &prog_id)?;
+            files.set_value(".pdf", &prog_id)?;
+            files.set_value(".svg", &prog_id)?;
+            files.set_value(".webp", &prog_id)?;
 
             let (reg_apps, _) = hkcu.create_subkey(r"Software\RegisteredApplications")?;
-            reg_apps.set_value(Self::APP_NAME, &cap_path)?;
+            reg_apps.set_value(app_name, &cap_path)?;
             Ok(())
         }
         #[cfg(not(windows))]
         {
+            if std::env::var_os("APPIMAGE").is_some()
+                || exe_path.starts_with("/tmp/.mount_")
+                || Path::new("/usr/share/applications/brexzen-search.desktop").exists()
+            {
+                return Ok(());
+            }
             let data_home = std::env::var("XDG_DATA_HOME")
                 .ok()
                 .filter(|v| !v.trim().is_empty())
@@ -114,7 +153,14 @@ Terminal=false\n\
 Categories=Network;WebBrowser;\n\
 MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;application/pdf;image/webp;\n\
 StartupNotify=true\n\
-StartupWMClass=BrexzenSearchLinux\n"
+StartupWMClass=BrexzenSearchLinux\n\
+Actions=new-window;new-private-window;\n\n\
+[Desktop Action new-window]\n\
+Name=New Window\n\
+Exec=\"{exe_path}\" --new-window\n\n\
+[Desktop Action new-private-window]\n\
+Name=New Private Window\n\
+Exec=\"{exe_path}\" --private\n"
             );
             fs::write(&desktop_file, desktop_content)?;
             let _ = std::process::Command::new("update-desktop-database")
@@ -275,5 +321,111 @@ impl NativeMessagingHostLocator {
             manifest_file: manifest_path.to_string(),
             browser_source: browser.to_string(),
         })
+    }
+}
+
+/// Resolves whether the OS theme prefers dark mode (Windows AppsUseLightTheme / Linux GTK/XDG).
+pub fn resolve_system_dark_mode() -> bool {
+    #[cfg(windows)]
+    {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") {
+            if let Ok(light) = key.get_value::<u32, _>("AppsUseLightTheme") {
+                return light == 0;
+            }
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(gtk) = std::env::var("GTK_THEME") {
+            let low = gtk.to_ascii_lowercase();
+            if low.contains(":light") || low.ends_with("-light") {
+                return false;
+            }
+            if low.contains(":dark") || low.ends_with("-dark") {
+                return true;
+            }
+        }
+        true
+    }
+}
+
+/// Resolves whether a configured appearance look should render dark chrome.
+pub fn is_look_dark(look: brex_core::models::AppearanceLook) -> bool {
+    match look {
+        brex_core::models::AppearanceLook::Light => false,
+        brex_core::models::AppearanceLook::Dark => true,
+        brex_core::models::AppearanceLook::System => resolve_system_dark_mode(),
+    }
+}
+
+/// Copies UTF-8 text to the native OS clipboard (Win32 CF_UNICODETEXT on Windows, wl-copy/xclip on Linux).
+pub fn copy_text_to_clipboard(text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::{GlobalFree, HANDLE};
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+
+        const CF_UNICODETEXT_FMT: u32 = 13;
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes_len = wide.len() * std::mem::size_of::<u16>();
+
+        unsafe {
+            let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes_len) else {
+                return false;
+            };
+            let ptr = GlobalLock(hmem) as *mut u16;
+            if ptr.is_null() {
+                let _ = GlobalFree(Some(hmem));
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            let _ = GlobalUnlock(hmem);
+
+            if OpenClipboard(None).is_err() {
+                let _ = GlobalFree(Some(hmem));
+                return false;
+            }
+            let ok = EmptyClipboard().is_ok()
+                && SetClipboardData(CF_UNICODETEXT_FMT, Some(HANDLE(hmem.0 as *mut c_void as _))).is_ok();
+            let _ = CloseClipboard();
+            if !ok {
+                let _ = GlobalFree(Some(hmem));
+            }
+            ok
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        for (cmd, args) in [
+            ("wl-copy", &[][..]),
+            ("xclip", &["-selection", "clipboard"][..]),
+            ("xsel", &["--clipboard", "--input"][..]),
+        ] {
+            if let Ok(mut child) = Command::new(cmd)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                if child.wait().map(|s| s.success()).unwrap_or(false) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }

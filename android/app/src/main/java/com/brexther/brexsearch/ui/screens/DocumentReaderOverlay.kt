@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +90,9 @@ import com.brexther.brexsearch.core.ParsedLocalDocument
 import com.brexther.brexsearch.ui.components.BrexBadge
 import com.brexther.brexsearch.ui.components.BrexStatTile
 import com.brexther.brexsearch.ui.components.BrexSurfaceCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private enum class DocReadTheme(val label: String, val bg: Color, val ink: Color, val card: Color) {
@@ -470,20 +474,27 @@ private fun SpreadsheetReaderView(sheets: List<DocSheet>, query: String, theme: 
         Triple(excelCol(col), nonEmpty, listOf(fmt(sum), fmt(avg), fmt(min), fmt(max)) to nums.isNotEmpty())
     }
 
+    val evalScope = rememberCoroutineScope()
     val runEval: (String) -> Unit = { expr ->
         val trimmed = expr.trim()
         if (trimmed.isNotEmpty()) {
-            val res = ExcelFormulaEngine.evaluate(
-                rawFormula = trimmed,
-                sheets = sheets,
-                activeSheet = activeIdx,
-                originRow = selectedRowCol.first,
-                originCol = selectedRowCol.second,
-            )
-            liveEvalOutput = res.fold(
-                onSuccess = { "= $it" },
-                onFailure = { it.message ?: "#ERROR!" },
-            )
+            val capturedActive = activeIdx
+            val capturedOrigin = selectedRowCol
+            evalScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    ExcelFormulaEngine.evaluate(
+                        rawFormula = trimmed,
+                        sheets = sheets,
+                        activeSheet = capturedActive,
+                        originRow = capturedOrigin.first,
+                        originCol = capturedOrigin.second,
+                    )
+                }
+                liveEvalOutput = res.fold(
+                    onSuccess = { "= $it" },
+                    onFailure = { it.message ?: "#ERROR!" },
+                )
+            }
         }
     }
 

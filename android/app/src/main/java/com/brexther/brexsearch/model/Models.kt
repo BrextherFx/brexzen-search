@@ -269,7 +269,7 @@ data class AppSettings(
     val dismissedUpdateVersion: String = "",
     val mcpServerEnabled: Boolean = false,
     val mcpPort: Int = 9229,
-    val mcpRequireAuth: Boolean = false,
+    val mcpRequireAuth: Boolean = true,
     val mcpAuthToken: String = "",
     val remoteDebuggingEnabled: Boolean = false,
     val identity: MemberIdentity = MemberIdentity(),

@@ -280,6 +280,9 @@ impl UrlClassifier {
             }
         }
         let _ = uri.set_scheme("https");
+        if uri.port() == Some(80) {
+            let _ = uri.set_port(None);
+        }
         uri.to_string()
     }
 
@@ -337,6 +340,10 @@ impl UrlClassifier {
             SCHEME_RE.get_or_init(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://").unwrap());
         if scheme_re.is_match(trimmed) {
             let uri = Url::parse(trimmed).ok()?;
+            let scheme = uri.scheme().to_ascii_lowercase();
+            if !matches!(scheme.as_str(), "http" | "https" | "file" | "search" | "brex") {
+                return None;
+            }
             return Some(Self::apply_https_first(uri.as_str(), https_first));
         }
 

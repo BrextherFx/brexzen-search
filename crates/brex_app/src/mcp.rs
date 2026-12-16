@@ -14,14 +14,14 @@ use std::time::Duration;
 
 use brex_core::documents::parse_document;
 use brex_core::models::TabItem;
-use brex_core::security::{PromptInjectionDetector, UrlClassifier};
+use brex_core::security::PromptInjectionDetector;
 use brex_data::stores::ProfileDataManager;
 use brex_win::system::ProtocolRegistrationService;
 use brex_win::watchers::PowerSessionMonitor;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use crate::bridge::{AppState, HostCommand, APP_VERSION};
@@ -63,36 +63,63 @@ fn is_loopback_origin(origin: &str) -> bool {
 
 impl AppState {
     /// Starts, restarts cleanly on port change, or shuts down the local MCP HTTP/SSE listener
-    /// immediately to reflect `settings.mcp_server_enabled` and `settings.mcp_port`.
+    /// immediately to reflect `settings.mcp_server_enabled`, `cli_mcp_port`, and `settings.mcp_port`.
     pub fn sync_mcp_server(self: &Arc<Self>) {
-        // Shut down any existing listener first so the previous port is released cleanly.
-        if let Some(prev_tx) = self.mcp_shutdown.lock().unwrap().take() {
-            let _ = prev_tx.send(true);
+        enum Action {
+            Stop,
+            KeepRunning,
+            Start { port: u16, generation: u64 },
         }
 
-        let (enabled, port, generated_token) = {
+        let (action, generated_token) = {
             let mut g = self.inner.write().unwrap();
             let mut gen = false;
             if g.settings.mcp_server_enabled && g.settings.mcp_auth_token.trim().is_empty() {
                 g.settings.mcp_auth_token = generate_mcp_token();
                 gen = true;
             }
-            if !g.settings.mcp_server_enabled {
+            let target_port = g
+                .cli_mcp_port
+                .unwrap_or(g.settings.mcp_port)
+                .clamp(1024, 65535);
+            let act = if !g.settings.mcp_server_enabled {
+                g.mcp_generation = g.mcp_generation.wrapping_add(1);
                 g.mcp_listening_port = None;
                 g.mcp_error = None;
-            }
-            (
-                g.settings.mcp_server_enabled,
-                g.settings.mcp_port.clamp(1024, 65535),
-                gen,
-            )
+                Action::Stop
+            } else if g.mcp_listening_port == Some(target_port) && self.mcp_shutdown.lock().unwrap().is_some() {
+                // Keep active listener & SSE sessions alive when only auth/token changed.
+                Action::KeepRunning
+            } else {
+                g.mcp_generation = g.mcp_generation.wrapping_add(1);
+                Action::Start {
+                    port: target_port,
+                    generation: g.mcp_generation,
+                }
+            };
+            (act, gen)
         };
         if generated_token {
             self.persist_settings();
         }
-        if !enabled {
-            return;
-        }
+
+        let (port, generation) = match action {
+            Action::KeepRunning => return,
+            Action::Stop => {
+                if let Some(prev_tx) = self.mcp_shutdown.lock().unwrap().take() {
+                    let _ = prev_tx.send(true);
+                }
+                self.mcp_sse_clients.lock().unwrap().clear();
+                return;
+            }
+            Action::Start { port, generation } => {
+                if let Some(prev_tx) = self.mcp_shutdown.lock().unwrap().take() {
+                    let _ = prev_tx.send(true);
+                }
+                self.mcp_sse_clients.lock().unwrap().clear();
+                (port, generation)
+            }
+        };
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         *self.mcp_shutdown.lock().unwrap() = Some(shutdown_tx);
@@ -104,8 +131,8 @@ impl AppState {
             let mut last_err = String::new();
 
             // Retry briefly if an immediately preceding instance/restart just released the socket.
-            for attempt in 0..5 {
-                if *shutdown_rx.borrow() {
+            for attempt in 0..8 {
+                if *shutdown_rx.borrow() || this.inner.read().unwrap().mcp_generation != generation {
                     return;
                 }
                 match TcpListener::bind(addr).await {
@@ -115,7 +142,7 @@ impl AppState {
                     }
                     Err(e) => {
                         last_err = e.to_string();
-                        if attempt < 4 {
+                        if attempt < 7 {
                             tokio::time::sleep(Duration::from_millis(80)).await;
                         }
                     }
@@ -124,8 +151,10 @@ impl AppState {
 
             let Some(listener) = listener_opt else {
                 let mut g = this.inner.write().unwrap();
-                g.mcp_listening_port = None;
-                g.mcp_error = Some(format!("Port {port} unavailable: {last_err}"));
+                if g.mcp_generation == generation {
+                    g.mcp_listening_port = None;
+                    g.mcp_error = Some(format!("Port {port} unavailable: {last_err}"));
+                }
                 drop(g);
                 this.emit(HostCommand::SyncChromeUi);
                 return;
@@ -133,6 +162,9 @@ impl AppState {
 
             {
                 let mut g = this.inner.write().unwrap();
+                if g.mcp_generation != generation {
+                    return;
+                }
                 g.mcp_listening_port = Some(port);
                 g.mcp_error = None;
             }
@@ -161,7 +193,7 @@ impl AppState {
             }
 
             let mut g = this.inner.write().unwrap();
-            if g.mcp_listening_port == Some(port) {
+            if g.mcp_generation == generation && g.mcp_listening_port == Some(port) {
                 g.mcp_listening_port = None;
             }
             drop(g);
@@ -173,7 +205,9 @@ impl AppState {
         if let Some(tx) = self.mcp_shutdown.lock().unwrap().take() {
             let _ = tx.send(true);
         }
+        self.mcp_sse_clients.lock().unwrap().clear();
         let mut g = self.inner.write().unwrap();
+        g.mcp_generation = g.mcp_generation.wrapping_add(1);
         g.mcp_listening_port = None;
     }
 }
@@ -185,7 +219,44 @@ struct ParsedHttpRequest {
     body: Vec<u8>,
 }
 
-async fn read_http_request(stream: &mut TcpStream) -> anyhow::Result<Option<ParsedHttpRequest>> {
+enum HttpReadError {
+    PayloadTooLarge,
+    Malformed(String),
+}
+
+fn decode_chunked_body(raw: &[u8]) -> Option<Result<Vec<u8>, HttpReadError>> {
+    let mut pos = 0usize;
+    let mut out = Vec::new();
+    loop {
+        let rem = &raw[pos..];
+        let rel_crlf = rem.windows(2).position(|w| w == b"\r\n")?;
+        let size_line = std::str::from_utf8(&rem[..rel_crlf]).ok()?;
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let Ok(chunk_len) = usize::from_str_radix(size_hex, 16) else {
+            return Some(Err(HttpReadError::Malformed("Invalid chunk length".into())));
+        };
+        pos += rel_crlf + 2;
+        if chunk_len == 0 {
+            if raw[pos..].len() < 2 {
+                return None;
+            }
+            return Some(Ok(out));
+        }
+        if out.len().saturating_add(chunk_len) > MAX_HTTP_BODY_BYTES {
+            return Some(Err(HttpReadError::PayloadTooLarge));
+        }
+        if raw.len() < pos + chunk_len + 2 {
+            return None;
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        if &raw[pos + chunk_len..pos + chunk_len + 2] != b"\r\n" {
+            return Some(Err(HttpReadError::Malformed("Invalid chunk terminator".into())));
+        }
+        pos += chunk_len + 2;
+    }
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> Result<Option<ParsedHttpRequest>, HttpReadError> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
     let header_end;
@@ -196,9 +267,9 @@ async fn read_http_request(stream: &mut TcpStream) -> anyhow::Result<Option<Pars
             break;
         }
         if buf.len() > 32_768 {
-            anyhow::bail!("HTTP header too large");
+            return Err(HttpReadError::Malformed("HTTP header too large".into()));
         }
-        let n = stream.read(&mut tmp).await?;
+        let n = stream.read(&mut tmp).await.map_err(|e| HttpReadError::Malformed(e.to_string()))?;
         if n == 0 {
             return Ok(None);
         }
@@ -219,24 +290,48 @@ async fn read_http_request(stream: &mut TcpStream) -> anyhow::Result<Option<Pars
         }
     }
 
-    let content_len = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(MAX_HTTP_BODY_BYTES);
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .map(|v| v.to_ascii_lowercase().contains("chunked"))
+        .unwrap_or(false);
 
     let mut body = buf[header_end..].to_vec();
-    while body.len() < content_len {
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            break;
+    if is_chunked {
+        loop {
+            match decode_chunked_body(&body) {
+                Some(Ok(decoded)) => {
+                    body = decoded;
+                    break;
+                }
+                Some(Err(e)) => return Err(e),
+                None => {
+                    if body.len() > MAX_HTTP_BODY_BYTES + 4096 {
+                        return Err(HttpReadError::PayloadTooLarge);
+                    }
+                    let n = stream.read(&mut tmp).await.map_err(|e| HttpReadError::Malformed(e.to_string()))?;
+                    if n == 0 {
+                        return Err(HttpReadError::Malformed("Unexpected EOF in chunked body".into()));
+                    }
+                    body.extend_from_slice(&tmp[..n]);
+                }
+            }
         }
-        body.extend_from_slice(&tmp[..n]);
-        if body.len() > MAX_HTTP_BODY_BYTES {
-            anyhow::bail!("HTTP body exceeds limit");
+    } else if let Some(raw_len) = headers.get("content-length") {
+        let parsed_len = raw_len
+            .parse::<usize>()
+            .map_err(|_| HttpReadError::Malformed("Invalid Content-Length".into()))?;
+        if parsed_len > MAX_HTTP_BODY_BYTES {
+            return Err(HttpReadError::PayloadTooLarge);
         }
+        while body.len() < parsed_len {
+            let n = stream.read(&mut tmp).await.map_err(|e| HttpReadError::Malformed(e.to_string()))?;
+            if n == 0 {
+                return Err(HttpReadError::Malformed("Truncated HTTP body".into()));
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+        body.truncate(parsed_len);
     }
-    body.truncate(content_len);
 
     Ok(Some(ParsedHttpRequest {
         method,
@@ -251,13 +346,15 @@ async fn write_http_response(
     status: u16,
     reason: &str,
     content_type: &str,
+    cors_origin: &str,
     body: &[u8],
 ) {
     let hdr = format!(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: http://127.0.0.1\r\n\
+         Access-Control-Allow-Origin: {cors_origin}\r\n\
+         Vary: Origin\r\n\
          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
          Access-Control-Allow-Headers: Content-Type, Authorization, Mcp-Session-Id\r\n\
          Cache-Control: no-store\r\n\
@@ -277,10 +374,38 @@ async fn handle_http_connection(
     listen_port: u16,
     shutdown_rx: &mut watch::Receiver<bool>,
 ) {
-    let Ok(Some(req)) = read_http_request(&mut stream).await else {
-        return;
+    let req = match read_http_request(&mut stream).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(HttpReadError::PayloadTooLarge) => {
+            let err = json!({ "error": "Payload Too Large (max 1 MiB)" });
+            write_http_response(
+                &mut stream,
+                413,
+                "Payload Too Large",
+                "application/json",
+                "http://127.0.0.1",
+                err.to_string().as_bytes(),
+            )
+            .await;
+            return;
+        }
+        Err(HttpReadError::Malformed(msg)) => {
+            let err = jsonrpc_error(None, -32700, &msg);
+            write_http_response(
+                &mut stream,
+                400,
+                "Bad Request",
+                "application/json",
+                "http://127.0.0.1",
+                err.to_string().as_bytes(),
+            )
+            .await;
+            return;
+        }
     };
 
+    let mut cors_origin = "http://127.0.0.1".to_string();
     if let Some(origin) = req.headers.get("origin") {
         if !is_loopback_origin(origin) {
             let err = json!({ "error": "Forbidden non-loopback Origin header" });
@@ -289,19 +414,23 @@ async fn handle_http_connection(
                 403,
                 "Forbidden",
                 "application/json",
+                "http://127.0.0.1",
                 err.to_string().as_bytes(),
             )
             .await;
             return;
         }
+        if !origin.trim().is_empty() {
+            cors_origin = origin.trim().to_string();
+        }
     }
 
     if req.method == "OPTIONS" {
-        write_http_response(&mut stream, 204, "No Content", "text/plain", b"").await;
+        write_http_response(&mut stream, 204, "No Content", "text/plain", &cors_origin, b"").await;
         return;
     }
 
-    let path = req.target.split('?').next().unwrap_or("/");
+    let (path, query) = req.target.split_once('?').unwrap_or((req.target.as_str(), ""));
     let require_auth_token = {
         let g = app.inner.read().unwrap();
         if g.settings.mcp_require_auth && !g.settings.mcp_auth_token.trim().is_empty() {
@@ -326,6 +455,7 @@ async fn handle_http_connection(
                     401,
                     "Unauthorized",
                     "application/json",
+                    &cors_origin,
                     err.to_string().as_bytes(),
                 )
                 .await;
@@ -342,22 +472,34 @@ async fn handle_http_connection(
                 200,
                 "OK",
                 "application/json",
+                &cors_origin,
                 info.to_string().as_bytes(),
             )
             .await;
         }
         ("GET", "/sse") => {
-            let session_id = Uuid::new_v4();
-            let sse_hdr = "HTTP/1.1 200 OK\r\n\
+            let session_id = Uuid::new_v4().to_string();
+            let (sse_tx, mut sse_rx) = mpsc::unbounded_channel::<String>();
+            app.mcp_sse_clients
+                .lock()
+                .unwrap()
+                .insert(session_id.clone(), sse_tx);
+
+            let sse_hdr = format!(
+                "HTTP/1.1 200 OK\r\n\
                 Content-Type: text/event-stream\r\n\
                 Cache-Control: no-cache\r\n\
                 Connection: keep-alive\r\n\
-                Access-Control-Allow-Origin: http://127.0.0.1\r\n\r\n";
+                Access-Control-Allow-Origin: {cors_origin}\r\n\
+                Vary: Origin\r\n\r\n"
+            );
             if stream.write_all(sse_hdr.as_bytes()).await.is_err() {
+                app.mcp_sse_clients.lock().unwrap().remove(&session_id);
                 return;
             }
             let init_ev = format!("event: endpoint\ndata: /message?sessionId={session_id}\n\n");
             if stream.write_all(init_ev.as_bytes()).await.is_err() {
+                app.mcp_sse_clients.lock().unwrap().remove(&session_id);
                 return;
             }
             let _ = stream.flush().await;
@@ -369,6 +511,13 @@ async fn handle_http_connection(
                     _ = shutdown_rx.changed() => {
                         if *shutdown_rx.borrow() { break; }
                     }
+                    Some(msg_payload) = sse_rx.recv() => {
+                        let frame = format!("event: message\ndata: {msg_payload}\n\n");
+                        if stream.write_all(frame.as_bytes()).await.is_err() {
+                            break;
+                        }
+                        let _ = stream.flush().await;
+                    }
                     _ = ping_iv.tick() => {
                         if stream.write_all(b": keepalive\n\n").await.is_err() {
                             break;
@@ -377,6 +526,7 @@ async fn handle_http_connection(
                     }
                 }
             }
+            app.mcp_sse_clients.lock().unwrap().remove(&session_id);
         }
         ("POST", "/mcp") | ("POST", "/message") => {
             let body_str = String::from_utf8_lossy(&req.body);
@@ -384,40 +534,64 @@ async fn handle_http_connection(
                 let mut g = app.inner.write().unwrap();
                 g.mcp_request_count = g.mcp_request_count.saturating_add(1);
             }
+            let session_id = url::form_urlencoded::parse(query.as_bytes())
+                .find(|(k, _)| k == "sessionId")
+                .map(|(_, v)| v.into_owned());
+            let sse_sender = if path == "/message" {
+                session_id
+                    .as_deref()
+                    .and_then(|sid| app.mcp_sse_clients.lock().unwrap().get(sid).cloned())
+            } else {
+                None
+            };
+
+            let deliver = |payload_json: Option<String>| -> (u16, &'static str, Vec<u8>) {
+                match payload_json {
+                    None => (202, "Accepted", Vec::new()),
+                    Some(json_str) => {
+                        if let Some(ref tx) = sse_sender {
+                            if tx.send(json_str.clone()).is_ok() {
+                                return (202, "Accepted", Vec::new());
+                            }
+                        }
+                        (200, "OK", json_str.into_bytes())
+                    }
+                }
+            };
+
             match serde_json::from_str::<Value>(&body_str) {
                 Ok(Value::Array(batch)) => {
+                    if batch.is_empty() {
+                        let err = jsonrpc_error(None, -32600, "Invalid Request: empty JSON-RPC batch");
+                        write_http_response(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            "application/json",
+                            &cors_origin,
+                            err.to_string().as_bytes(),
+                        )
+                        .await;
+                        return;
+                    }
                     let mut out = Vec::new();
                     for item in batch {
                         if let Some(resp) = handle_mcp_jsonrpc(&app, item).await {
                             out.push(resp);
                         }
                     }
-                    let json_out = serde_json::to_string(&out).unwrap_or_else(|_| "[]".into());
-                    write_http_response(
-                        &mut stream,
-                        200,
-                        "OK",
-                        "application/json",
-                        json_out.as_bytes(),
-                    )
-                    .await;
+                    let (st, reason, body) = if out.is_empty() {
+                        deliver(None)
+                    } else {
+                        deliver(Some(serde_json::to_string(&out).unwrap_or_else(|_| "[]".into())))
+                    };
+                    write_http_response(&mut stream, st, reason, "application/json", &cors_origin, &body).await;
                 }
                 Ok(single) => {
-                    if let Some(resp) = handle_mcp_jsonrpc(&app, single).await {
-                        let json_out =
-                            serde_json::to_string(&resp).unwrap_or_else(|_| "{}".into());
-                        write_http_response(
-                            &mut stream,
-                            200,
-                            "OK",
-                            "application/json",
-                            json_out.as_bytes(),
-                        )
-                        .await;
-                    } else {
-                        write_http_response(&mut stream, 202, "Accepted", "application/json", b"")
-                            .await;
-                    }
+                    let resp_opt = handle_mcp_jsonrpc(&app, single).await
+                        .map(|r| serde_json::to_string(&r).unwrap_or_else(|_| "{}".into()));
+                    let (st, reason, body) = deliver(resp_opt);
+                    write_http_response(&mut stream, st, reason, "application/json", &cors_origin, &body).await;
                 }
                 Err(e) => {
                     let err_resp = jsonrpc_error(None, -32700, &format!("Parse error: {e}"));
@@ -426,6 +600,7 @@ async fn handle_http_connection(
                         400,
                         "Bad Request",
                         "application/json",
+                        &cors_origin,
                         err_resp.to_string().as_bytes(),
                     )
                     .await;
@@ -439,6 +614,7 @@ async fn handle_http_connection(
                 404,
                 "Not Found",
                 "application/json",
+                &cors_origin,
                 not_found.to_string().as_bytes(),
             )
             .await;
@@ -552,11 +728,12 @@ pub fn mcp_tool_schemas() -> Value {
             "description": "Type text into an input or textarea matching a CSS selector in a live tab.",
             "inputSchema": {
                 "type": "object",
-                "required": ["selector", "value"],
+                "required": ["selector"],
                 "properties": {
                     "tabId": { "type": "string", "description": "Target tab UUID (defaults to active tab)." },
                     "selector": { "type": "string", "description": "CSS selector for input element." },
-                    "value": { "type": "string", "description": "Text to enter." }
+                    "value": { "type": "string", "description": "Text to enter (also accepts alias 'text')." },
+                    "text": { "type": "string", "description": "Alias for 'value'." }
                 }
             }
         },
@@ -682,11 +859,13 @@ pub fn build_debug_discovery_info(app: &AppState, override_mcp_port: Option<u16>
 }
 
 pub async fn handle_mcp_jsonrpc(app: &Arc<AppState>, req: Value) -> Option<Value> {
-    let id = req.get("id").cloned().filter(|v| !v.is_null());
+    let id_val = req.get("id").cloned();
+    let has_id = id_val.as_ref().is_some_and(|v| !v.is_null());
+    let id = id_val.filter(|v| !v.is_null());
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
 
-    if method == "notifications/initialized" || method == "notifications/cancelled" {
+    if method.starts_with("notifications/") || !has_id {
         return None;
     }
 
@@ -872,19 +1051,23 @@ async fn execute_mcp_tool(app: &Arc<AppState>, name: &str, args: &Value) -> (boo
             let Some(raw_url) = args.get("url").and_then(|v| v.as_str()).map(str::trim) else {
                 return (false, json!("Parameter 'url' is required."));
             };
-            let normalized = UrlClassifier::try_normalize_navigable_url(raw_url, true)
-                .unwrap_or_else(|| raw_url.to_string());
+            let normalized = match AppState::normalize_agent_url(raw_url) {
+                Ok(u) => u,
+                Err(e) => return (false, json!(e)),
+            };
             let space_id = args
                 .get("spaceId")
                 .and_then(|v| v.as_str())
                 .and_then(|s| Uuid::parse_str(s).ok());
             let activate = args.get("activate").and_then(|v| v.as_bool()).unwrap_or(true);
+            let is_live = AppState::is_live_web_url(&normalized);
 
             let (tid, sid, pid) = {
                 let mut g = app.inner.write().unwrap();
                 let sid = space_id.unwrap_or(g.active_space_id);
                 let mut tab = TabItem::new(sid, &normalized);
                 tab.is_agent_owned = true;
+                tab.is_loading = is_live;
                 let id = tab.id;
                 g.snapshot.tabs.push(tab);
                 if activate {
@@ -893,7 +1076,7 @@ async fn execute_mcp_tool(app: &Arc<AppState>, name: &str, args: &Value) -> (boo
                 }
                 (id, sid, g.active_profile_id)
             };
-            if AppState::is_live_web_url(&normalized) {
+            if is_live {
                 app.emit(HostCommand::EnsureTabLoaded {
                     tab_id: tid,
                     space_id: sid,
@@ -903,6 +1086,7 @@ async fn execute_mcp_tool(app: &Arc<AppState>, name: &str, args: &Value) -> (boo
                     reload_from_origin: false,
                 });
             }
+            app.persist_snapshot();
             app.emit_layout_sync();
             app.emit(HostCommand::SyncChromeUi);
             (
@@ -917,21 +1101,24 @@ async fn execute_mcp_tool(app: &Arc<AppState>, name: &str, args: &Value) -> (boo
             let Some(tid) = resolve_target_tab_id(app, args) else {
                 return (false, json!("Target non-private tab not found."));
             };
-            let normalized = UrlClassifier::try_normalize_navigable_url(raw_url, true)
-                .unwrap_or_else(|| raw_url.to_string());
+            let normalized = match AppState::normalize_agent_url(raw_url) {
+                Ok(u) => u,
+                Err(e) => return (false, json!(e)),
+            };
+            let is_live = AppState::is_live_web_url(&normalized);
             let (sid, pid) = {
                 let mut g = app.inner.write().unwrap();
                 let pid = g.active_profile_id;
                 if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tid) {
                     t.url = normalized.clone();
                     t.load_error = None;
-                    t.is_loading = AppState::is_live_web_url(&normalized);
+                    t.is_loading = is_live;
                     (t.space_id, pid)
                 } else {
                     return (false, json!("Tab not found."));
                 }
             };
-            if AppState::is_live_web_url(&normalized) {
+            if is_live {
                 app.emit(HostCommand::EnsureTabLoaded {
                     tab_id: tid,
                     space_id: sid,
@@ -941,6 +1128,7 @@ async fn execute_mcp_tool(app: &Arc<AppState>, name: &str, args: &Value) -> (boo
                     reload_from_origin: true,
                 });
             }
+            app.persist_snapshot();
             app.emit_layout_sync();
             app.emit(HostCommand::SyncChromeUi);
             (true, json!({ "tabId": tid, "url": normalized }))
@@ -1032,12 +1220,14 @@ async fn execute_mcp_tool(app: &Arc<AppState>, name: &str, args: &Value) -> (boo
             let (action, val) = if name == "browser_click" {
                 ("click".to_string(), None)
             } else {
-                let text = args
+                let Some(text) = args
                     .get("value")
+                    .or_else(|| args.get("text"))
                     .and_then(|s| s.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                ("type".to_string(), Some(text))
+                else {
+                    return (false, json!("Parameter 'value' (or 'text') is required."));
+                };
+                ("fill".to_string(), Some(text.to_string()))
             };
             let (tx, rx) = oneshot::channel();
             app.emit(HostCommand::AgentAct {
@@ -1063,18 +1253,8 @@ async fn execute_mcp_tool(app: &Arc<AppState>, name: &str, args: &Value) -> (boo
                 .and_then(|v| v.as_u64())
                 .unwrap_or(5000)
                 .clamp(100, 30000) as u32;
-            let (tx, rx) = oneshot::channel();
-            app.emit(HostCommand::AgentWaitFor {
-                tab_id: tid,
-                selector,
-                text,
-                timeout_ms,
-                reply: tx,
-            });
-            match tokio::time::timeout(Duration::from_millis(timeout_ms as u64 + 1500), rx).await {
-                Ok(Ok(matched)) => (true, json!({ "matched": matched })),
-                _ => (false, json!("Timed out waiting for page condition.")),
-            }
+            let matched = app.poll_wait_for(tid, selector, text, timeout_ms).await;
+            (true, json!({ "matched": matched }))
         }
         "browser_navigate_action" => {
             let Some(tid) = resolve_target_tab_id(app, args) else {
@@ -1259,11 +1439,6 @@ pub fn run_mcp_stdio_bridge(args: &[String]) {
         .find_map(|a| a.strip_prefix("--mcp-port="))
         .and_then(|p| p.parse::<u16>().ok())
         .unwrap_or_else(|| settings.mcp_port.clamp(1024, 65535));
-    let auth_token = if settings.mcp_require_auth && !settings.mcp_auth_token.is_empty() {
-        Some(settings.mcp_auth_token.clone())
-    } else {
-        None
-    };
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -1271,9 +1446,9 @@ pub fn run_mcp_stdio_bridge(args: &[String]) {
         .expect("tokio runtime for mcp-stdio");
     let _guard = rt.enter();
 
-    let app = AppState::initialize(custom_dir);
+    let mut lazy_app: Option<Arc<AppState>> = None;
     let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(36))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
@@ -1297,21 +1472,44 @@ pub fn run_mcp_stdio_bridge(args: &[String]) {
             continue;
         };
 
-        // Try live running browser HTTP MCP server first so live open tabs / JS eval / UI commands work!
-        let mut req_builder = http.post(&endpoint).json(&req);
-        if let Some(ref tok) = auth_token {
-            req_builder = req_builder.bearer_auth(tok);
-        }
+        // Read current auth token dynamically on each turn and retry once on 401 if token rotated.
+        let forward_once = |tok_opt: Option<&str>| {
+            let mut rb = http.post(&endpoint).json(&req);
+            if let Some(tok) = tok_opt {
+                rb = rb.bearer_auth(tok);
+            }
+            rb.send()
+        };
+
+        let cur_settings = dm.load_settings();
+        let auth_token = if cur_settings.mcp_require_auth && !cur_settings.mcp_auth_token.is_empty() {
+            Some(cur_settings.mcp_auth_token)
+        } else {
+            None
+        };
+
+        let mut live_auth_rejected = false;
         let forwarded: Option<Value> = rt.block_on(async {
-            if let Ok(resp) = req_builder.send().await {
-                if resp.status().is_success() {
-                    if let Ok(text) = resp.text().await {
-                        if text.trim().is_empty() {
-                            return Some(Value::Null);
-                        }
-                        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                            return Some(v);
-                        }
+            let mut resp = forward_once(auth_token.as_deref()).await.ok()?;
+            if resp.status().as_u16() == 401 {
+                let fresh = dm.load_settings();
+                if fresh.mcp_require_auth && !fresh.mcp_auth_token.is_empty() {
+                    if let Ok(retry_resp) = forward_once(Some(&fresh.mcp_auth_token)).await {
+                        resp = retry_resp;
+                    }
+                }
+            }
+            if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
+                live_auth_rejected = true;
+                return None;
+            }
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    if text.trim().is_empty() {
+                        return Some(Value::Null);
+                    }
+                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                        return Some(v);
                     }
                 }
             }
@@ -1326,9 +1524,20 @@ pub fn run_mcp_stdio_bridge(args: &[String]) {
                     let _ = out.flush();
                 }
             }
+            None if live_auth_rejected => {
+                let req_id = req.get("id").cloned().filter(|v| !v.is_null());
+                let err = jsonrpc_error(
+                    req_id,
+                    -32001,
+                    "Live Brexzen Search MCP server rejected authentication (401/403). Check Bearer token in Settings -> Developer & MCP.",
+                );
+                let _ = writeln!(out, "{err}");
+                let _ = out.flush();
+            }
             None => {
-                // Standalone fallback when no GUI browser window is currently running.
-                if let Some(resp) = rt.block_on(handle_mcp_jsonrpc(&app, req)) {
+                // Lazy offline fallback only when no live GUI MCP server is reachable.
+                let app = lazy_app.get_or_insert_with(|| AppState::initialize(custom_dir.clone()));
+                if let Some(resp) = rt.block_on(handle_mcp_jsonrpc(app, req)) {
                     if let Ok(s) = serde_json::to_string(&resp) {
                         let _ = writeln!(out, "{s}");
                         let _ = out.flush();
@@ -1475,6 +1684,48 @@ mod tests {
         assert_eq!(ok_resp.status().as_u16(), 200);
         let body: Value = ok_resp.json().await.unwrap();
         assert!(body["result"]["tools"].as_array().unwrap().len() >= 15);
+
+        // Empty JSON-RPC batch must return HTTP 400 with -32600 instead of 200 [].
+        let bad_batch = client
+            .post(&url)
+            .bearer_auth("secret-mcp-test-token")
+            .json(&json!([]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_batch.status().as_u16(), 400);
+        let err_body: Value = bad_batch.json().await.unwrap();
+        assert_eq!(err_body["error"]["code"], -32600);
+
+        // Notification-only batch must return HTTP 202 Accepted.
+        let notif_batch = client
+            .post(&url)
+            .bearer_auth("secret-mcp-test-token")
+            .json(&json!([{ "jsonrpc": "2.0", "method": "notifications/initialized" }]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(notif_batch.status().as_u16(), 202);
+
+        // Browser type missing text/value should report a clear parameter error.
+        let type_missing = client
+            .post(&url)
+            .bearer_auth("secret-mcp-test-token")
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "browser_type",
+                    "arguments": { "selector": "#qa-input" }
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(type_missing.status().as_u16(), 200);
+        let tm_body: Value = type_missing.json().await.unwrap();
+        assert_eq!(tm_body["result"]["isError"], true);
 
         app.stop_mcp_server();
         let _ = std::fs::remove_dir_all(&dir);

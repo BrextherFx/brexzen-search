@@ -154,6 +154,7 @@ pub struct GtkWebKitApi {
         Option<GDestroyNotify>,
         c_uint,
     ) -> c_ulong,
+    pub g_object_ref: unsafe extern "C" fn(gpointer) -> gpointer,
     pub g_object_unref: unsafe extern "C" fn(gpointer),
     pub g_free: unsafe extern "C" fn(gpointer),
     pub g_error_free: unsafe extern "C" fn(*mut GError),
@@ -174,6 +175,8 @@ pub struct GtkWebKitApi {
     pub gdk_seat_get_pointer: Option<unsafe extern "C" fn(gpointer) -> gpointer>,
     pub gdk_device_get_position:
         Option<unsafe extern "C" fn(gpointer, *mut gpointer, *mut c_int, *mut c_int)>,
+    pub gdk_window_raise: Option<unsafe extern "C" fn(gpointer)>,
+    pub gtk_widget_get_window: Option<unsafe extern "C" fn(gpointer) -> gpointer>,
 
     // GTK3
     pub gtk_init_check: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char) -> gboolean,
@@ -181,6 +184,7 @@ pub struct GtkWebKitApi {
     pub gtk_main_quit: unsafe extern "C" fn(),
     pub gtk_window_new: unsafe extern "C" fn(c_int) -> gpointer,
     pub gtk_window_set_title: unsafe extern "C" fn(gpointer, *const c_char),
+    pub gtk_window_set_wmclass: Option<unsafe extern "C" fn(gpointer, *const c_char, *const c_char)>,
     pub gtk_window_set_default_size: unsafe extern "C" fn(gpointer, c_int, c_int),
     pub gtk_window_move: unsafe extern "C" fn(gpointer, c_int, c_int),
     pub gtk_window_resize: unsafe extern "C" fn(gpointer, c_int, c_int),
@@ -309,6 +313,7 @@ pub struct GtkWebKitApi {
 
     pub webkit_download_get_request: unsafe extern "C" fn(gpointer) -> gpointer,
     pub webkit_download_set_destination: unsafe extern "C" fn(gpointer, *const c_char),
+    pub webkit_download_cancel: Option<unsafe extern "C" fn(gpointer)>,
     pub webkit_download_get_destination: unsafe extern "C" fn(gpointer) -> *const c_char,
     pub webkit_download_get_received_data_length: unsafe extern "C" fn(gpointer) -> u64,
     pub webkit_download_get_response: unsafe extern "C" fn(gpointer) -> gpointer,
@@ -318,6 +323,10 @@ pub struct GtkWebKitApi {
     pub webkit_javascript_result_get_js_value: unsafe extern "C" fn(gpointer) -> gpointer,
     pub webkit_javascript_result_unref: unsafe extern "C" fn(gpointer),
     pub jsc_value_to_string: unsafe extern "C" fn(gpointer) -> *mut c_char,
+    pub jsc_value_is_null: Option<unsafe extern "C" fn(gpointer) -> gboolean>,
+    pub jsc_value_is_undefined: Option<unsafe extern "C" fn(gpointer) -> gboolean>,
+    pub jsc_value_is_string: Option<unsafe extern "C" fn(gpointer) -> gboolean>,
+    pub jsc_value_to_json: Option<unsafe extern "C" fn(gpointer, c_uint) -> *mut c_char>,
 }
 
 impl GtkWebKitApi {
@@ -356,6 +365,7 @@ impl GtkWebKitApi {
                 g_idle_add: sym(glib, "g_idle_add")?,
                 g_timeout_add: sym(glib, "g_timeout_add")?,
                 g_signal_connect_data: sym(gobject, "g_signal_connect_data")?,
+                g_object_ref: sym(gobject, "g_object_ref")?,
                 g_object_unref: sym(gobject, "g_object_unref")?,
                 g_free: sym(glib, "g_free")?,
                 g_error_free: sym(glib, "g_error_free")?,
@@ -375,12 +385,15 @@ impl GtkWebKitApi {
                 gdk_display_get_default_seat: opt_sym(gdk, "gdk_display_get_default_seat"),
                 gdk_seat_get_pointer: opt_sym(gdk, "gdk_seat_get_pointer"),
                 gdk_device_get_position: opt_sym(gdk, "gdk_device_get_position"),
+                gdk_window_raise: opt_sym(gdk, "gdk_window_raise"),
+                gtk_widget_get_window: opt_sym(gtk, "gtk_widget_get_window"),
 
                 gtk_init_check: sym(gtk, "gtk_init_check")?,
                 gtk_main: sym(gtk, "gtk_main")?,
                 gtk_main_quit: sym(gtk, "gtk_main_quit")?,
                 gtk_window_new: sym(gtk, "gtk_window_new")?,
                 gtk_window_set_title: sym(gtk, "gtk_window_set_title")?,
+                gtk_window_set_wmclass: opt_sym(gtk, "gtk_window_set_wmclass"),
                 gtk_window_set_default_size: sym(gtk, "gtk_window_set_default_size")?,
                 gtk_window_move: sym(gtk, "gtk_window_move")?,
                 gtk_window_resize: sym(gtk, "gtk_window_resize")?,
@@ -550,6 +563,7 @@ impl GtkWebKitApi {
 
                 webkit_download_get_request: sym(webkit, "webkit_download_get_request")?,
                 webkit_download_set_destination: sym(webkit, "webkit_download_set_destination")?,
+                webkit_download_cancel: opt_sym(webkit, "webkit_download_cancel"),
                 webkit_download_get_destination: sym(webkit, "webkit_download_get_destination")?,
                 webkit_download_get_received_data_length: sym(
                     webkit,
@@ -571,6 +585,10 @@ impl GtkWebKitApi {
                 )?,
                 webkit_javascript_result_unref: sym(webkit, "webkit_javascript_result_unref")?,
                 jsc_value_to_string: sym(jsc, "jsc_value_to_string")?,
+                jsc_value_is_null: opt_sym(jsc, "jsc_value_is_null"),
+                jsc_value_is_undefined: opt_sym(jsc, "jsc_value_is_undefined"),
+                jsc_value_is_string: opt_sym(jsc, "jsc_value_is_string"),
+                jsc_value_to_json: opt_sym(jsc, "jsc_value_to_json"),
             })
         }
     }
@@ -647,11 +665,7 @@ impl GtkWebKitApi {
                 if let Some(finish) = api.webkit_web_view_evaluate_javascript_finish {
                     let jsc_val = finish(source, res, &mut err);
                     if !jsc_val.is_null() {
-                        let s_ptr = (api.jsc_value_to_string)(jsc_val);
-                        if !s_ptr.is_null() {
-                            value_out = Some(cstr_to_string(s_ptr));
-                            (api.g_free)(s_ptr as gpointer);
-                        }
+                        value_out = jsc_value_to_option_string(api, jsc_val);
                         (api.g_object_unref)(jsc_val);
                     }
                 }
@@ -660,11 +674,7 @@ impl GtkWebKitApi {
                 if !js_res.is_null() {
                     let jsc_val = (api.webkit_javascript_result_get_js_value)(js_res);
                     if !jsc_val.is_null() {
-                        let s_ptr = (api.jsc_value_to_string)(jsc_val);
-                        if !s_ptr.is_null() {
-                            value_out = Some(cstr_to_string(s_ptr));
-                            (api.g_free)(s_ptr as gpointer);
-                        }
+                        value_out = jsc_value_to_option_string(api, jsc_val);
                     }
                     (api.webkit_javascript_result_unref)(js_res);
                 }
@@ -739,4 +749,37 @@ impl GtkWebKitApi {
             cb(None);
         }
     }
+}
+
+pub unsafe fn jsc_value_to_option_string(api: &GtkWebKitApi, jsc_val: gpointer) -> Option<String> {
+    if jsc_val.is_null() {
+        return None;
+    }
+    if api.jsc_value_is_null.map(|f| f(jsc_val) != GFALSE).unwrap_or(false)
+        || api
+            .jsc_value_is_undefined
+            .map(|f| f(jsc_val) != GFALSE)
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    let is_str = api
+        .jsc_value_is_string
+        .map(|f| f(jsc_val) != GFALSE)
+        .unwrap_or(true);
+    let s_ptr = if !is_str {
+        if let Some(to_json) = api.jsc_value_to_json {
+            to_json(jsc_val, 0)
+        } else {
+            (api.jsc_value_to_string)(jsc_val)
+        }
+    } else {
+        (api.jsc_value_to_string)(jsc_val)
+    };
+    if s_ptr.is_null() {
+        return None;
+    }
+    let out = cstr_to_string(s_ptr);
+    (api.g_free)(s_ptr as gpointer);
+    Some(out)
 }

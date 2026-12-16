@@ -163,8 +163,20 @@ fn evaluates_uncached_xlsx_formulas_and_cross_sheet_refs() {
     assert_eq!(evaluate_formula("=VLOOKUP(\"Feb\",A2:B4,2,FALSE)", &parsed.sheets, 0, 0, 0).unwrap(), "150");
     assert_eq!(evaluate_formula("=INDEX(B2:B4,MATCH(\"Mar\",A2:A4,0))", &parsed.sheets, 0, 0, 0).unwrap(), "200");
     assert_eq!(evaluate_formula("=IFERROR(1/0,\"Safe\")", &parsed.sheets, 0, 0, 0).unwrap(), "Safe");
+    assert_eq!(evaluate_formula("=IFERROR(1/0+1,\"Safe\")", &parsed.sheets, 0, 0, 0).unwrap(), "Safe");
+    assert_eq!(evaluate_formula("=IFERROR(-\"abc\",\"Safe\")", &parsed.sheets, 0, 0, 0).unwrap(), "Safe");
+    assert_eq!(evaluate_formula("=IFERROR(Revenue!BADCELL,\"Safe\")", &parsed.sheets, 0, 0, 0).unwrap(), "Safe");
+    assert_eq!(evaluate_formula("=ISERROR(1/0+2)", &parsed.sheets, 0, 0, 0).unwrap(), "TRUE");
+    assert_eq!(evaluate_formula("=IFNA(VLOOKUP(\"Missing\",A2:B4,2,FALSE),\"None\")", &parsed.sheets, 0, 0, 0).unwrap(), "None");
     assert_eq!(evaluate_formula("=ROUND(PMT(0.06/12,12,-1200),2)", &parsed.sheets, 0, 0, 0).unwrap(), "103.28");
     assert_eq!(evaluate_formula("=TEXTJOIN(\"-\",TRUE,A2:A4)", &parsed.sheets, 0, 0, 0).unwrap(), "Jan-Feb-Mar");
     assert!(function_catalog().len() >= 75);
     let _ = std::fs::remove_dir_all(p_xlsx.parent().unwrap());
+
+    let p_csv_lit = temp_file("literals.csv", b"Cmd,Val,Note\r\n==keep,=1+2,=notaformula\r\n");
+    let parsed_csv_lit = parse_document(&p_csv_lit).unwrap();
+    assert_eq!(parsed_csv_lit.sheets[0].rows[1][0], "==keep");
+    assert_eq!(parsed_csv_lit.sheets[0].rows[1][1], "3");
+    assert_eq!(parsed_csv_lit.sheets[0].rows[1][2], "=notaformula");
+    let _ = std::fs::remove_dir_all(p_csv_lit.parent().unwrap());
 }

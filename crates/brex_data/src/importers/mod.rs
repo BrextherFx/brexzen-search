@@ -753,12 +753,42 @@ impl BrowserImportService {
 
     fn with_copied_sqlite<F: FnOnce(&Connection)>(source_path: &Path, action: F) {
         let tmp = std::env::temp_dir().join(format!("brex_imp_{}.db", Uuid::new_v4().simple()));
+        let tmp_wal = tmp.with_file_name(format!(
+            "{}-wal",
+            tmp.file_name().and_then(|s| s.to_str()).unwrap_or("tmp.db")
+        ));
+        let tmp_shm = tmp.with_file_name(format!(
+            "{}-shm",
+            tmp.file_name().and_then(|s| s.to_str()).unwrap_or("tmp.db")
+        ));
         if fs::copy(source_path, &tmp).is_ok() {
+            let src_wal = source_path.with_file_name(format!(
+                "{}-wal",
+                source_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+            ));
+            let src_shm = source_path.with_file_name(format!(
+                "{}-shm",
+                source_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+            ));
+            if src_wal.is_file() {
+                let _ = fs::copy(&src_wal, &tmp_wal);
+            }
+            if src_shm.is_file() {
+                let _ = fs::copy(&src_shm, &tmp_shm);
+            }
             if let Ok(conn) = Connection::open_with_flags(&tmp, OpenFlags::SQLITE_OPEN_READ_ONLY) {
                 action(&conn);
             }
         }
         let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(&tmp_wal);
+        let _ = fs::remove_file(&tmp_shm);
     }
 
     fn count_bookmarks(node: &BookmarkNode) -> usize {

@@ -19,11 +19,19 @@
         return { ok: true, message: `Clicked ${selector}` };
       }
 
-      if (action === 'fill') {
+      if (action === 'fill' || action === 'type') {
         const val = value ?? '';
         if ('value' in el) {
           el.focus();
-          el.value = val;
+          const proto = el instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+          const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+          if (nativeSetter && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+            nativeSetter.call(el, val);
+          } else {
+            el.value = val;
+          }
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
           return { ok: true, message: `Filled ${selector}` };

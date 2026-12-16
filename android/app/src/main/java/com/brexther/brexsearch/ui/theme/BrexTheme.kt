@@ -37,7 +37,7 @@ fun BrexSearchTheme(
     val scheme = if (isDarkUi) {
         darkColorScheme(
             primary = accent,
-            onPrimary = if (OkLabColor.isBrightHex(spaceHex)) Color(0xFF09090B) else Color.White,
+            onPrimary = if (OkLabColor.isBrightArgb(wash.accentArgb)) Color(0xFF09090B) else Color.White,
             secondary = Color(0xFF8FB5FF),
             background = Color(0xFF09090B),
             surface = Color(0xFF111114),
@@ -51,7 +51,7 @@ fun BrexSearchTheme(
     } else {
         lightColorScheme(
             primary = accent,
-            onPrimary = if (OkLabColor.isBrightHex(spaceHex)) Color(0xFF09090B) else Color.White,
+            onPrimary = if (OkLabColor.isBrightArgb(wash.accentArgb)) Color(0xFF09090B) else Color.White,
             secondary = Color(0xFF2563EB),
             background = Color(0xFFFAFAFA),
             surface = Color(0xFFFFFFFF),

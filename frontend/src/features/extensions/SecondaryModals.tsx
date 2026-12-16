@@ -206,7 +206,9 @@ export function LinkRulesModal() {
               </span>
               <button
                 className="btn btn-sm btn-danger"
-                onClick={() => postToHost({ type: 'remove_space_route', index: i })}
+                onClick={() =>
+                  postToHost({ type: 'remove_space_route', site: r.site, index: i })
+                }
               >
                 <Trash2 size={12} />
               </button>
@@ -385,7 +387,12 @@ export function ConsentModal() {
           <p>
             <b>{q.clientName}</b> ({q.executablePath}) wants to:
           </p>
-          <div className="card-section">{q.actionSummary}</div>
+          <div className="card-section">
+            {q.actionSummary ||
+              `${q.verificationStatus || 'Unverified'}${
+                q.signerName ? ` · Signed by ${q.signerName}` : ' · Unsigned binary'
+              } — Open Tabs Access`}
+          </div>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <button
               className="btn btn-danger"

@@ -15,7 +15,7 @@
       (document.head || document.documentElement).appendChild(st);
     }
     st.textContent = rules
-      .map(r => `${r.Selector}{display:none !important;visibility:hidden !important;}`)
+      .map(r => `${r.selector || r.Selector}{display:none !important;visibility:hidden !important;}`)
       .join('\n');
   };
 

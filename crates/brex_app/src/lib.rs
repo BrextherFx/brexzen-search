@@ -145,7 +145,8 @@ pub extern "system" fn RunWinMain(
         return 0;
     }
     let has_smoke = cli_args.iter().any(|a| a.starts_with("--smoke-timeout-ms="));
-    if !has_smoke && rt.block_on(SingleInstancePipe::try_forward_to_existing(&cli_args, None)) {
+    let bypass_single = has_smoke || cli_args.iter().any(|a| a == "--new-instance");
+    if !bypass_single && rt.block_on(SingleInstancePipe::try_forward_to_existing(&cli_args, None)) {
         return 0;
     }
 
@@ -158,6 +159,7 @@ pub extern "system" fn RunWinMain(
         .find_map(|a| a.strip_prefix("--smoke-data-dir="))
         .map(std::path::PathBuf::from);
     let app = AppState::initialize(smoke_data_dir);
+    app.apply_cli_mcp_flags(&cli_args);
     assets.set_provider(Arc::new(BrexShellAssetProvider {
         app: Arc::clone(&app),
     }));
@@ -230,7 +232,7 @@ pub extern "system" fn RunWinMain(
     };
 
     if let Err(err) = initialize_browser_process(&cef_rt_cfg, &mut cef_app, sb_opt) {
-        if !has_smoke && rt.block_on(SingleInstancePipe::try_forward_to_existing(&cli_args, None)) {
+        if !bypass_single && rt.block_on(SingleInstancePipe::try_forward_to_existing(&cli_args, None)) {
             unsafe { CoUninitialize(); }
             return 0;
         }
@@ -336,12 +338,16 @@ pub extern "system" fn RunWinMain(
                         let main_hwnd = bm.hwnd_main;
                         let mut deferred_sync = false;
                         let mut deferred_layout: Option<HostCommand> = None;
+                        let mut deferred_focus: Vec<HostCommand> = Vec::new();
                         if let Ok(mut rx) = rx_cmd_ev.try_borrow_mut() {
                             while let Ok(cmd) = rx.try_recv() {
                                 match cmd {
                                     HostCommand::SyncChromeUi => deferred_sync = true,
                                     cmd @ HostCommand::UpdateLayout { .. } => {
                                         deferred_layout = Some(cmd);
+                                    }
+                                    cmd @ HostCommand::FocusTab { .. } => {
+                                        deferred_focus.push(cmd);
                                     }
                                     HostCommand::WindowAction(WindowCmd::DragMove) => {
                                         post_action = Some((main_hwnd, PostWinAction::DragMove));
@@ -361,6 +367,9 @@ pub extern "system" fn RunWinMain(
                         }
                         if let Some(layout_cmd) = deferred_layout {
                             bm.process_command(layout_cmd);
+                        }
+                        for focus_cmd in deferred_focus {
+                            bm.process_command(focus_cmd);
                         }
                         if deferred_sync {
                             bm.process_command(HostCommand::SyncChromeUi);
@@ -480,19 +489,21 @@ pub extern "system" fn RunWinMain(
     }
 
     // Background Windows Integrations
-    let app_ipc = Arc::clone(&app);
-    let _single_pipe = SingleInstancePipe::start(None, move |incoming| {
-        let mut opened = false;
-        for arg in incoming {
-            if arg.starts_with("--") || arg.trim().is_empty() {
-                continue;
+    let _single_pipe = (!bypass_single).then(|| {
+        let app_ipc = Arc::clone(&app);
+        SingleInstancePipe::start(None, move |incoming| {
+            let mut opened = false;
+            for arg in incoming {
+                if arg.starts_with("--") || arg.trim().is_empty() {
+                    continue;
+                }
+                app_ipc.open_or_navigate_tab(&arg, true, false, false, None);
+                opened = true;
             }
-            app_ipc.open_or_navigate_tab(&arg, true, false, false, None);
-            opened = true;
-        }
-        if !opened {
-            app_ipc.emit(HostCommand::WindowAction(WindowCmd::ActivateMain));
-        }
+            if !opened {
+                app_ipc.emit(HostCommand::WindowAction(WindowCmd::ActivateMain));
+            }
+        })
     });
 
     let app_agent_count = Arc::clone(&app);

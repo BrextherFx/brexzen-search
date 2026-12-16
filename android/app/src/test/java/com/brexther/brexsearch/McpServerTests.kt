@@ -133,6 +133,21 @@ class McpServerTests {
             val okText = authed.inputStream.bufferedReader().readText()
             assertTrue(okText.contains("adb forward tcp:$port tcp:$port"))
             authed.disconnect()
+
+            // 4. Reject spoofed loopback subdomain Origin and enforce Content-Type: application/json
+            assertFalse(McpHttpServer.isLoopbackOrigin("http://127.0.0.1.evil.com"))
+            assertTrue(McpHttpServer.isLoopbackOrigin("http://localhost:5173"))
+            assertTrue(AppSettings().mcpRequireAuth)
+
+            val badBatch = (URL("http://127.0.0.1:$port/mcp").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer secret-android-mcp")
+                outputStream.write("[]".toByteArray())
+            }
+            assertEquals(400, badBatch.responseCode)
+            badBatch.disconnect()
         } finally {
             server.stop()
             scope.cancel()

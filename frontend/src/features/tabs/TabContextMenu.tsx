@@ -104,7 +104,10 @@ export function TabContextMenu() {
           <button className="context-menu-item" onClick={() => act({ type: 'mute_tab', tabId: tab.id })}>
             {tab.isMuted ? 'Unmute Audio' : 'Mute Audio'}
           </button>
-          <button className="context-menu-item" onClick={() => act({ type: 'sleep_tab', tabId: tab.id })}>
+          <button
+            className="context-menu-item"
+            onClick={() => act({ type: tab.isSleeping ? 'wake_tab' : 'sleep_tab', tabId: tab.id })}
+          >
             {tab.isSleeping ? 'Wake Tab' : 'Sleep Tab'}
           </button>
           <button

@@ -96,7 +96,6 @@ Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabiliti
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\{#MyAppExeName}"",0"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "{#MyAppProgId}"
-Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\URLAssociations"; ValueType: string; ValueName: "mailto"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearch\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "{#MyAppProgId}"

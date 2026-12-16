@@ -325,7 +325,9 @@ function SplitPaneCard({
             <h3>{tabDisplayTitle(tab)} is sleeping to save memory</h3>
             <button
               className="btn btn-primary"
-              onClick={() => postToHost({ type: 'sleep_tab', tabId: tab.id })}
+              onClick={() =>
+                postToHost({ type: tab.isSleeping ? 'wake_tab' : 'sleep_tab', tabId: tab.id })
+              }
             >
               Wake Tab
             </button>
@@ -568,7 +570,12 @@ export function StageSurface({ stageRef }: StageSurfaceProps) {
           </p>
           <button
             className="btn btn-primary"
-            onClick={() => postToHost({ type: 'sleep_tab', tabId: activeTab.id })}
+            onClick={() =>
+              postToHost({
+                type: activeTab.isSleeping ? 'wake_tab' : 'sleep_tab',
+                tabId: activeTab.id,
+              })
+            }
           >
             Wake Tab
           </button>

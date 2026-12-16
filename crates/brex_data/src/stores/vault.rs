@@ -184,20 +184,35 @@ impl VaultStore {
         });
     }
 
-    fn load_internal(path: &Path, protector: &dyn SecretProtector) -> VaultPayload {
-        let Ok(bytes) = fs::read(path) else {
-            return VaultPayload::default();
-        };
+    fn try_read_payload(path: &Path, protector: &dyn SecretProtector) -> Option<VaultPayload> {
+        let bytes = fs::read(path).ok()?;
         if bytes.is_empty() {
-            return VaultPayload::default();
+            return None;
         }
-        let Ok(plain) = protector.unprotect(&bytes) else {
-            return VaultPayload::default();
-        };
-        serde_json::from_slice(&plain).unwrap_or_default()
+        let plain = protector.unprotect(&bytes).ok()?;
+        serde_json::from_slice::<VaultPayload>(&plain).ok()
+    }
+
+    fn load_internal(path: &Path, protector: &dyn SecretProtector) -> VaultPayload {
+        if let Some(payload) = Self::try_read_payload(path, protector) {
+            return payload;
+        }
+        let bak_path = path.with_extension("bak");
+        Self::try_read_payload(&bak_path, protector).unwrap_or_default()
+    }
+
+    fn set_private_permissions(path: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        }
+        #[cfg(not(unix))]
+        let _ = path;
     }
 
     fn persist_internal(&self, payload: &VaultPayload) -> Result<(), String> {
+        use std::io::Write;
         if let Some(dir) = self.vault_path.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("Failed to create vault directory: {e}"))?;
         }
@@ -207,10 +222,22 @@ impl VaultStore {
             .protector
             .protect(&plain)
             .map_err(|e| format!("DPAPI encryption failed: {e}"))?;
+        let bak_path = self.vault_path.with_extension("bak");
+        if self.vault_path.is_file() {
+            let _ = fs::copy(&self.vault_path, &bak_path);
+            Self::set_private_permissions(&bak_path);
+        }
         let tmp = self
             .vault_path
             .with_extension(format!("tmp.{}", Uuid::new_v4().simple()));
-        fs::write(&tmp, &protected).map_err(|e| format!("Failed to write vault file: {e}"))?;
+        {
+            let mut file = fs::File::create(&tmp)
+                .map_err(|e| format!("Failed to create vault file: {e}"))?;
+            Self::set_private_permissions(&tmp);
+            file.write_all(&protected)
+                .map_err(|e| format!("Failed to write vault file: {e}"))?;
+            let _ = file.sync_all();
+        }
         if let Err(err) = fs::rename(&tmp, &self.vault_path) {
             let _ = fs::remove_file(&self.vault_path);
             fs::rename(&tmp, &self.vault_path).map_err(|e| {
@@ -218,6 +245,7 @@ impl VaultStore {
                 format!("Failed to commit vault file ({err}): {e}")
             })?;
         }
+        Self::set_private_permissions(&self.vault_path);
         Ok(())
     }
 }

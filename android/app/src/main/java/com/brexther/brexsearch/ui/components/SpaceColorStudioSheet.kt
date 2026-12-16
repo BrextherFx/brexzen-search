@@ -6,6 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +70,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SpaceColorStudioSheet(
     spaces: List<BrowserSpace>,
@@ -92,6 +97,7 @@ fun SpaceColorStudioSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -194,7 +200,10 @@ fun SpaceColorStudioSheet(
                 )
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         ThemeLook.entries.forEach { look ->
                             FilterChip(
                                 selected = currentLook == look,
@@ -274,24 +283,45 @@ private fun RotaryTintDial(
     onValueChange: (Int) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val currentVal by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+
+    fun mapOffsetToTick(x: Float, y: Float, w: Float, h: Float): Int {
+        val cx = w / 2f
+        val cy = h / 2f
+        val dx = x - cx
+        val dy = y - cy
+        var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
+        if (deg < 0f) deg += 360f
+        // Map -140..+140 deg arc symmetrically through 220..360..140 deg to ticks 0..11
+        val arcDeg = ((deg + 140f) % 360f).coerceIn(0f, 280f)
+        return ((arcDeg / 280f) * 11f).roundToInt().coerceIn(0, 11)
+    }
+
     Box(
         modifier = Modifier
             .size(124.dp)
             .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val nextVal = mapOffsetToTick(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
+                    if (nextVal != currentVal) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnValueChange(nextVal)
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                 detectDragGestures { change, _ ->
                     change.consume()
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val dx = change.position.x - cx
-                    val dy = change.position.y - cy
-                    var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
-                    if (deg < 0f) deg += 360f
-                    // Sweep from 210 deg to 510 deg cleanly mapped to 0..11
-                    val norm = ((deg + 150f) % 360f) / 300f
-                    val nextVal = (norm * 11f).roundToInt().coerceIn(0, 11)
-                    if (nextVal != value) {
+                    val nextVal = mapOffsetToTick(
+                        change.position.x,
+                        change.position.y,
+                        size.width.toFloat(),
+                        size.height.toFloat(),
+                    )
+                    if (nextVal != currentVal) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onValueChange(nextVal)
+                        currentOnValueChange(nextVal)
                     }
                 }
             },

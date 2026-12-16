@@ -195,12 +195,9 @@ object ExcelFormulaEngine {
             sh.rows.map { it.toMutableList() }.toMutableList()
         }
         val cache = HashMap<Triple<Int, Int, Int>, CellVal>()
-        val sheetSnapshot = {
-            mutableGrids.mapIndexed { idx, grid ->
-                sheets[idx].copy(rows = grid.map { it.toList() })
-            }
+        val workingSheets: List<DocSheet> = mutableGrids.mapIndexed { idx, grid ->
+            sheets[idx].copy(rows = grid)
         }
-        var currentSnap = sheetSnapshot()
         for ((sIdx, sh) in sheets.withIndex()) {
             val mRows = mutableGrids[sIdx]
             sh.formulas.forEach { (key, formula) ->
@@ -210,16 +207,20 @@ object ExcelFormulaEngine {
                 val c = parts[1].toIntOrNull() ?: return@forEach
                 val existing = mRows.getOrNull(r)?.getOrNull(c).orEmpty()
                 if (existing.isNotBlank()) return@forEach
-                val evaluated = evaluateInternal(formula, currentSnap, sIdx, r, c, cache)
+                val evaluated = evaluateInternal(formula, workingSheets, sIdx, r, c, cache)
                 while (mRows.size <= r) mRows.add(mutableListOf())
                 while (mRows[r].size <= c) mRows[r].add("")
                 mRows[r][c] = evaluated.display()
-                currentSnap = sheetSnapshot()
             }
         }
-        return currentSnap.mapIndexed { idx, sh ->
-            val maxC = maxOf(sheets[idx].totalCols, sh.rows.maxOfOrNull { it.size } ?: 0)
-            sh.copy(totalRows = maxOf(sheets[idx].totalRows, sh.rows.size), totalCols = maxC)
+        return workingSheets.mapIndexed { idx, sh ->
+            val frozenRows = mutableGrids[idx].map { it.toList() }
+            val maxC = maxOf(sheets[idx].totalCols, frozenRows.maxOfOrNull { it.size } ?: 0)
+            sh.copy(
+                rows = frozenRows,
+                totalRows = maxOf(sheets[idx].totalRows, frozenRows.size),
+                totalCols = maxC,
+            )
         }
     }
 
@@ -453,11 +454,6 @@ object ExcelFormulaEngine {
                 val b = expV.asNum() ?: return CellVal.Err("#VALUE!")
                 base = CellVal.Num(a.pow(b))
             }
-            while ((peek() as? Tok.Op)?.op == "%") {
-                pos++
-                val n = base.asNum() ?: return CellVal.Err("#VALUE!")
-                base = CellVal.Num(n / 100.0)
-            }
             return base
         }
 
@@ -470,7 +466,14 @@ object ExcelFormulaEngine {
                 val n = v.asNum() ?: return CellVal.Err("#VALUE!")
                 return CellVal.Num(if (op == "-") -n else n)
             }
-            return toScalar(parsePrimary())
+            var v = toScalar(parsePrimary())
+            while ((peek() as? Tok.Op)?.op == "%") {
+                pos++
+                if (v is CellVal.Err) return v
+                val n = v.asNum() ?: return CellVal.Err("#VALUE!")
+                v = CellVal.Num(n / 100.0)
+            }
+            return v
         }
 
         private fun parsePrimary(): Arg {
@@ -486,7 +489,14 @@ object ExcelFormulaEngine {
                 is Tok.SheetPrefix -> {
                     pos++
                     val sIdx = sheets.indexOfFirst { it.name.equals(t.name, ignoreCase = true) }
-                    if (sIdx < 0) throw EvalError("#REF!")
+                    if (sIdx < 0) {
+                        if (peek() is Tok.Ident) pos++
+                        if (peek() == Tok.Colon) {
+                            pos++
+                            if (peek() is Tok.Ident) pos++
+                        }
+                        return Arg.Scalar(CellVal.Err("#REF!"))
+                    }
                     parseRefOnSheet(sIdx)
                 }
                 is Tok.Ident -> {
@@ -534,15 +544,34 @@ object ExcelFormulaEngine {
         }
 
         private fun parseRefOnSheet(sheetIdx: Int): Arg {
-            val c1 = (peek() as? Tok.Ident)?.s ?: throw EvalError("#NAME?")
-            val (r1, col1) = parseCellCoord(c1) ?: throw EvalError("#NAME?")
+            val sh = sheets.getOrNull(sheetIdx)
+            val maxR = ((sh?.rows?.size ?: 1) - 1).coerceAtLeast(0).coerceAtMost(2499)
+            val maxC = ((sh?.totalCols ?: sh?.rows?.maxOfOrNull { it.size } ?: 1) - 1).coerceAtLeast(0).coerceAtMost(79)
+            val c1Tok = peek() as? Tok.Ident ?: return Arg.Scalar(CellVal.Err("#NAME?"))
+            val coord1 = parseCellCoord(c1Tok.s)
+            if (coord1 == null) {
+                pos++
+                return Arg.Scalar(CellVal.Err("#NAME?"))
+            }
+            val (r1, col1) = coord1
             pos++
             if (peek() == Tok.Colon) {
                 pos++
-                val c2 = (peek() as? Tok.Ident)?.s ?: throw EvalError("#REF!")
-                val (r2, col2) = parseCellCoord(c2) ?: throw EvalError("#REF!")
+                val c2Tok = peek() as? Tok.Ident ?: return Arg.Scalar(CellVal.Err("#REF!"))
+                val coord2 = parseCellCoord(c2Tok.s)
+                if (coord2 == null) {
+                    pos++
+                    return Arg.Scalar(CellVal.Err("#REF!"))
+                }
+                val (r2, col2) = coord2
                 pos++
-                return Arg.Range(sheetIdx, minOf(r1, r2), minOf(col1, col2), maxOf(r1, r2), maxOf(col1, col2))
+                return Arg.Range(
+                    sheetIdx,
+                    minOf(r1, r2).coerceAtMost(2499),
+                    minOf(col1, col2).coerceAtMost(79),
+                    maxOf(r1, r2).coerceAtMost(maxOf(maxR, minOf(r1, r2))),
+                    maxOf(col1, col2).coerceAtMost(maxOf(maxC, minOf(col1, col2))),
+                )
             }
             return Arg.Range(sheetIdx, r1, col1, r1, col1)
         }
@@ -588,8 +617,11 @@ object ExcelFormulaEngine {
                         else if (arg.value is CellVal.Str) parseNum(arg.value.v)?.let { nums += it }
                     }
                     is Arg.Range -> {
-                        for (r in arg.r1..arg.r2) {
-                            for (c in arg.c1..arg.c2) {
+                        val sh = sheets.getOrNull(arg.sheet)
+                        val boundR = minOf(arg.r2, ((sh?.rows?.size ?: 0) - 1).coerceAtLeast(arg.r1))
+                        val boundC = minOf(arg.c2, ((sh?.totalCols ?: 0) - 1).coerceAtLeast(arg.c1))
+                        for (r in arg.r1..boundR) {
+                            for (c in arg.c1..boundC) {
                                 val v = evalCell(arg.sheet, r, c)
                                 if (v is CellVal.Err) throw EvalError(v.code)
                                 if (v is CellVal.Num) nums += v.v
@@ -604,8 +636,11 @@ object ExcelFormulaEngine {
         private fun collectCells(arg: Arg): List<CellVal> = when (arg) {
             is Arg.Scalar -> listOf(arg.value)
             is Arg.Range -> buildList {
-                for (r in arg.r1..arg.r2) {
-                    for (c in arg.c1..arg.c2) add(evalCell(arg.sheet, r, c))
+                val sh = sheets.getOrNull(arg.sheet)
+                val boundR = minOf(arg.r2, ((sh?.rows?.size ?: 0) - 1).coerceAtLeast(arg.r1))
+                val boundC = minOf(arg.c2, ((sh?.totalCols ?: 0) - 1).coerceAtLeast(arg.c1))
+                for (r in arg.r1..boundR) {
+                    for (c in arg.c1..boundC) add(evalCell(arg.sheet, r, c))
                 }
             }
         }
@@ -818,8 +853,28 @@ object ExcelFormulaEngine {
                     }
                     CellVal.Err("#N/A")
                 }
-                "AND" -> CellVal.Bool(args.all { a -> collectCells(a).all { it.asBool() != false } })
-                "OR" -> CellVal.Bool(args.any { a -> collectCells(a).any { it.asBool() == true } })
+                "AND" -> {
+                    var anyBool = false
+                    for (a in args) {
+                        for (c in collectCells(a)) {
+                            if (c is CellVal.Err) return c
+                            val b = c.asBool()
+                            if (b == false) return CellVal.Bool(false)
+                            if (b == true) anyBool = true
+                        }
+                    }
+                    CellVal.Bool(anyBool)
+                }
+                "OR" -> {
+                    var hasTrue = false
+                    for (a in args) {
+                        for (c in collectCells(a)) {
+                            if (c is CellVal.Err) return c
+                            if (c.asBool() == true) hasTrue = true
+                        }
+                    }
+                    CellVal.Bool(hasTrue)
+                }
                 "NOT" -> {
                     val b = scalar(args, 0).asBool() ?: return CellVal.Err("#VALUE!")
                     CellVal.Bool(!b)
@@ -1052,6 +1107,26 @@ object ExcelFormulaEngine {
         return a.display().lowercase(Locale.US).compareTo(b.display().lowercase(Locale.US))
     }
 
+    private fun wildcardMatch(pat: String, text: String): Boolean {
+        var pi = 0
+        var ti = 0
+        var starP = -1
+        var starT = 0
+        while (ti < text.length) {
+            if (pi < pat.length && (pat[pi] == '?' || pat[pi] == text[ti])) {
+                pi++; ti++
+            } else if (pi < pat.length && pat[pi] == '*') {
+                starP = pi; starT = ti; pi++
+            } else if (starP != -1) {
+                pi = starP + 1; starT++; ti = starT
+            } else {
+                return false
+            }
+        }
+        while (pi < pat.length && pat[pi] == '*') pi++
+        return pi == pat.length
+    }
+
     private fun matchesCriteria(v: CellVal, crit: String): Boolean {
         val trimmed = crit.trim()
         val ops = listOf("<=", ">=", "<>", "<", ">", "=")
@@ -1069,6 +1144,9 @@ object ExcelFormulaEngine {
                     else -> cmp == 0
                 }
             }
+        }
+        if (trimmed.contains('*') || trimmed.contains('?')) {
+            return wildcardMatch(trimmed.lowercase(Locale.US), v.display().lowercase(Locale.US))
         }
         val rhs: CellVal = parseNum(trimmed)?.let { CellVal.Num(it) } ?: CellVal.Str(trimmed)
         return compareCellVals(v, rhs) == 0

@@ -31,8 +31,11 @@ desktop.ini
 /android/.gradle/
 /android/**/build/
 /android/local.properties
+/android/keystore.properties
 /android/**/*.apk
 /android/**/*.aab
+/android/**/*.jks
+/android/**/*.keystore
 
 # Local master brand kit (SVGs, logos, wordmarks — kept local, never pushed)
 /brand-assets/

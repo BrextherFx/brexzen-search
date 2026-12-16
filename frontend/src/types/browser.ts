@@ -398,7 +398,10 @@ export interface PendingConsentModal {
   requestId: string;
   clientName: string;
   executablePath: string;
-  actionSummary: string;
+  isSigned?: boolean;
+  signerName?: string | null;
+  verificationStatus?: string;
+  actionSummary?: string;
 }
 
 export interface MeetingItem {
@@ -490,7 +493,8 @@ export interface ReleaseDto {
 }
 
 export interface SuggestedLinkRule {
-  host: string;
+  site?: string;
+  host?: string;
   spaceId: string;
   spaceName: string;
 }

@@ -48,8 +48,12 @@ import com.brexther.brexsearch.model.ShieldLevel
 import com.brexther.brexsearch.model.SitePermissionRule
 import com.brexther.brexsearch.model.ThemeLook
 import com.brexther.brexsearch.model.UserscriptRule
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -135,11 +139,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var suggestJob: Job? = null
     private var updateJob: Job? = null
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
     @Volatile
     private var webJsEvaluator: (suspend (paneKey: String, script: String) -> Result<String>)? = null
 
     @Volatile
     private var webPageReader: (suspend (paneKey: String) -> Triple<String, String, String>?)? = null
+
+    @Volatile
+    private var webTabDestroyer: ((tabId: String) -> Unit)? = null
+
+    @Volatile
+    private var webUrlInvalidator: ((paneKey: String) -> Unit)? = null
 
     private val mcpBridge = object : McpBrowserBridge {
         override fun appVersion(): String = currentAppVersion
@@ -217,23 +230,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val tid = tabId ?: activeTabId() ?: return Result.failure(IllegalStateException("No active tab"))
             val tab = _uiState.value.workspace.tabs.find { it.id == tid && !it.isPrivate }
                 ?: return Result.failure(IllegalStateException("Non-private tab not found"))
-            val reader = webPageReader
-            val snap = reader?.invoke("${tid}_main")
-            return if (snap != null) {
-                Result.success(buildJsonObject {
-                    put("tabId", tid)
-                    put("title", snap.first.ifBlank { tab.title })
-                    put("url", snap.second.ifBlank { tab.url })
-                    put("text", snap.third.take(30_000))
-                })
-            } else {
-                Result.success(buildJsonObject {
-                    put("tabId", tid)
-                    put("title", tab.title)
-                    put("url", tab.url)
-                    put("text", _uiState.value.lastExtractedBody.take(30_000))
-                })
+            if (tab.isHome || tab.url.startsWith("brex://", ignoreCase = true)) {
+                return Result.failure(IllegalStateException("Tab '$tid' is on ${tab.url} and has no web DOM."))
             }
+            val reader = webPageReader
+                ?: return Result.failure(IllegalStateException("Active WebView host not attached (open foreground tab UI first)."))
+            val snap = reader("${tid}_main")
+                ?: return Result.failure(IllegalStateException("Unable to capture live snapshot for tab '$tid'."))
+            return Result.success(buildJsonObject {
+                put("tabId", tid)
+                put("title", snap.first.ifBlank { tab.title })
+                put("url", snap.second.ifBlank { tab.url })
+                put("text", snap.third.take(30_000))
+            })
         }
 
         override suspend fun executeJs(tabId: String?, script: String): Result<String> {
@@ -279,6 +288,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshCacheStats()
+        }
         if (_uiState.value.workspace.settings.autoCheckUpdates) {
             checkForUpdates(userInitiated = false)
         }
@@ -287,20 +299,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         mcpServer.stop()
+        persistScope.cancel()
         super.onCleared()
     }
 
     fun attachWebHost(
         evaluator: suspend (paneKey: String, script: String) -> Result<String>,
         reader: suspend (paneKey: String) -> Triple<String, String, String>?,
+        onDestroyTab: ((tabId: String) -> Unit)? = null,
+        onInvalidatePaneUrl: ((paneKey: String) -> Unit)? = null,
     ) {
         webJsEvaluator = evaluator
         webPageReader = reader
+        webTabDestroyer = onDestroyTab
+        webUrlInvalidator = onInvalidatePaneUrl
     }
 
     fun detachWebHost() {
         webJsEvaluator = null
         webPageReader = null
+        webTabDestroyer = null
+        webUrlInvalidator = null
     }
 
     fun syncMcpServer() {
@@ -366,15 +385,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             passwordsUnlocked = !loaded.settings.requireBiometricForPasswords,
             showSetupWizard = !loaded.settings.welcomed,
             keySaveStatus = keyStatus,
-            cacheBytes = measureAppCacheBytes(),
+            cacheBytes = 0L,
         )
     }
 
     private fun updateWorkspace(transform: (PersistedWorkspace) -> PersistedWorkspace) {
+        var toPersist: PersistedWorkspace? = null
         _uiState.update { state ->
             val updated = transform(state.workspace)
-            repository.saveWorkspace(updated)
+            toPersist = updated
             state.copy(workspace = updated)
+        }
+        val snap = toPersist
+        if (snap != null) {
+            persistScope.launch {
+                repository.saveWorkspace(snap)
+            }
         }
     }
 
@@ -565,6 +591,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             showToast("At least one Space is required")
             return
         }
+        val removedTabs = ws.tabs.filter { it.spaceId == spaceId }.map { it.id }
         val remainingSpaces = ws.spaces.filterNot { it.id == spaceId }
         val nextSpace = remainingSpaces.first()
         var remainingTabs = ws.tabs.filterNot { it.spaceId == spaceId }
@@ -578,6 +605,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         val nextTab = remainingTabs.first { it.spaceId == nextSpace.id }
+        removedTabs.forEach { webTabDestroyer?.invoke(it) }
         updateWorkspace {
             it.copy(
                 spaces = remainingSpaces,
@@ -691,6 +719,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ClickTrackerStripper.strip(url)
         } else url
         val activeTabId = _uiState.value.activeTab.id
+        if (!cleanUrl.startsWith("brex://", ignoreCase = true)) {
+            val paneKey = if (inSplitPane) "${activeTabId}_split" else "${activeTabId}_main"
+            webUrlInvalidator?.invoke(paneKey)
+        }
         updateWorkspace { ws ->
             ws.copy(
                 tabs = ws.tabs.map { t ->
@@ -715,6 +747,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun goHome() {
         val activeTabId = _uiState.value.activeTab.id
+        webTabDestroyer?.invoke(activeTabId)
         updateWorkspace { ws ->
             ws.copy(
                 tabs = ws.tabs.map { t ->
@@ -801,6 +834,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val nextActive = if (ws.activeTabId == tabId) {
             remaining.last { it.spaceId == activeSpace }.id
         } else ws.activeTabId
+        webTabDestroyer?.invoke(tabId)
         updateWorkspace { it.copy(tabs = remaining, activeTabId = nextActive) }
 
         if (closing.isPrivate && remaining.none { it.isPrivate }) {
@@ -843,18 +877,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun sleepInactiveTabs() {
         val activeId = _uiState.value.activeTab.id
-        var sleptCount = 0
+        val sleptIds = mutableListOf<String>()
         updateWorkspace { ws ->
             ws.copy(
                 tabs = ws.tabs.map { t ->
                     if (t.id != activeId && !t.isPinned && !t.isHome && !t.isSleeping) {
-                        sleptCount++
+                        sleptIds += t.id
                         t.copy(isSleeping = true, isLoading = false)
                     } else t
                 }
             )
         }
-        showToast(if (sleptCount > 0) "Put $sleptCount idle tab(s) to sleep to save RAM" else "No eligible active web tabs to sleep")
+        sleptIds.forEach { webTabDestroyer?.invoke(it) }
+        showToast(if (sleptIds.isNotEmpty()) "Put ${sleptIds.size} idle tab(s) to sleep to save RAM" else "No eligible active web tabs to sleep")
     }
 
     fun toggleSplitView() {
@@ -1077,11 +1112,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun enqueueDownload(context: Context, url: String, userAgent: String, contentDisposition: String, mimeType: String, contentLength: Long) {
-        val guessedName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType).ifBlank { "download.bin" }
+        val trimmedUrl = url.trim()
+        val low = trimmedUrl.lowercase()
+        if (low.startsWith("blob:") || low.startsWith("data:") || (!low.startsWith("http://") && !low.startsWith("https://"))) {
+            showToast("In-page blob/data downloads must be exported directly from the page.")
+            return
+        }
+        val guessedName = android.webkit.URLUtil.guessFileName(trimmedUrl, contentDisposition, mimeType).ifBlank { "download.bin" }
         var sysId = -1L
         runCatching {
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val req = DownloadManager.Request(Uri.parse(url))
+            val req = DownloadManager.Request(Uri.parse(trimmedUrl))
                 .setMimeType(mimeType)
                 .addRequestHeader("User-Agent", userAgent)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -1091,14 +1132,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val entry = DownloadEntry(
             id = "dl-${UUID.randomUUID().toString().take(8)}",
             fileName = guessedName,
-            url = url,
+            url = trimmedUrl,
             mimeType = mimeType,
             bytesTotal = contentLength,
             status = if (sysId >= 0) "Downloading" else "Failed",
             systemDownloadId = sysId,
         )
         updateWorkspace { ws -> ws.copy(downloads = listOf(entry) + ws.downloads) }
-        showToast("Downloading $guessedName")
+        showToast(if (sysId >= 0) "Downloading $guessedName" else "Download could not be queued for $guessedName")
     }
 
     fun removeDownloadRecord(id: String) {
@@ -1136,7 +1177,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val dmUri = if (dl.systemDownloadId >= 0L) runCatching { dm.getUriForDownloadedFile(dl.systemDownloadId) }.getOrNull() else null
         val fallbackFile = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), dl.fileName)
-        val targetUri = dmUri ?: if (fallbackFile.exists()) Uri.fromFile(fallbackFile) else null
+        val targetUri = dmUri ?: if (fallbackFile.exists()) {
+            runCatching {
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    fallbackFile,
+                )
+            }.getOrNull()
+        } else null
         if (targetUri == null) {
             showToast("Downloaded file not ready yet in Downloads.")
             return
@@ -1184,9 +1233,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun upsertSitePermission(rule: SitePermissionRule) {
+        val normHost = UrlClassifier.extractHost(rule.host)
+            .ifBlank { rule.host.trim().lowercase().removePrefix("www.") }
+        if (normHost.isEmpty()) return
+        val cleanRule = rule.copy(host = normHost)
         updateWorkspace { ws ->
-            val rest = ws.sitePermissions.filterNot { it.host.equals(rule.host, ignoreCase = true) }
-            ws.copy(sitePermissions = listOf(rule) + rest)
+            val rest = ws.sitePermissions.filterNot { it.host.equals(normHost, ignoreCase = true) }
+            ws.copy(sitePermissions = listOf(cleanRule) + rest)
         }
     }
 
@@ -1407,7 +1460,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun exportWorkspaceJson(): String = repository.exportBackupJson(_uiState.value.workspace)
 
     fun importWorkspaceJson(raw: String): Boolean {
+        if (raw.isBlank()) return false
         val imported = repository.importBackupJson(raw) ?: return false
+        if (imported.spaces.isEmpty()) return false
+        _uiState.value.workspace.tabs.forEach { webTabDestroyer?.invoke(it.id) }
         updateWorkspace { imported }
         showToast("Workspace backup imported cleanly")
         return true

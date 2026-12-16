@@ -27,8 +27,13 @@ import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Abstract bridge exposing live Android browser tabs, WebView JS evaluation, Ad Shield stats,
@@ -59,7 +64,14 @@ class McpHttpServer(
     private val bridge: McpBrowserBridge,
     private val onStatusChange: (listeningPort: Int?, error: String?, requestDelta: Long) -> Unit,
 ) {
+    private val serverLock = Any()
+    private val generation = AtomicLong(0L)
+    private val sseSessions = ConcurrentHashMap<String, LinkedBlockingQueue<String>>()
+
+    @Volatile
     private var serverSocket: ServerSocket? = null
+
+    @Volatile
     private var acceptJob: Job? = null
 
     @Volatile
@@ -67,73 +79,142 @@ class McpHttpServer(
         private set
 
     fun start(scope: CoroutineScope, port: Int) {
-        stop()
+        val gen = generation.incrementAndGet()
+        val prevJob: Job?
+        val prevSock: ServerSocket?
+        synchronized(serverLock) {
+            listeningPort = null
+            prevSock = serverSocket
+            serverSocket = null
+            prevJob = acceptJob
+            acceptJob = null
+            sseSessions.clear()
+        }
+        runCatching { prevSock?.close() }
+        prevJob?.cancel()
+
         val targetPort = if (port == 0) 0 else port.coerceIn(1024, 65535)
-        acceptJob = scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO) {
             try {
+                prevJob?.join()
+                if (generation.get() != gen || !isActive) return@launch
                 val ss = ServerSocket(targetPort, 16, InetAddress.getByName("127.0.0.1"))
-                serverSocket = ss
+                synchronized(serverLock) {
+                    if (generation.get() != gen) {
+                        runCatching { ss.close() }
+                        return@launch
+                    }
+                    serverSocket = ss
+                    listeningPort = ss.localPort
+                }
                 val actualPort = ss.localPort
-                listeningPort = actualPort
                 onStatusChange(actualPort, null, 0L)
 
-                while (isActive && !ss.isClosed) {
+                while (isActive && !ss.isClosed && generation.get() == gen) {
                     val client = runCatching { ss.accept() }.getOrNull() ?: break
                     launch(Dispatchers.IO) {
-                        handleClient(client, actualPort)
+                        handleClient(client, actualPort, gen)
                     }
                 }
             } catch (t: Throwable) {
-                listeningPort = null
-                onStatusChange(null, t.message ?: "Unable to bind 127.0.0.1:$targetPort", 0L)
+                if (generation.get() == gen) {
+                    listeningPort = null
+                    onStatusChange(null, t.message ?: "Unable to bind 127.0.0.1:$targetPort", 0L)
+                }
+            }
+        }
+        synchronized(serverLock) {
+            if (generation.get() == gen) {
+                acceptJob = job
+            } else {
+                job.cancel()
             }
         }
     }
 
     fun stop() {
-        listeningPort = null
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        acceptJob?.cancel()
-        acceptJob = null
+        generation.incrementAndGet()
+        val prevJob: Job?
+        val prevSock: ServerSocket?
+        synchronized(serverLock) {
+            listeningPort = null
+            prevSock = serverSocket
+            serverSocket = null
+            prevJob = acceptJob
+            acceptJob = null
+            sseSessions.clear()
+        }
+        runCatching { prevSock?.close() }
+        prevJob?.cancel()
         onStatusChange(null, null, 0L)
     }
 
-    private fun handleClient(socket: Socket, port: Int) {
-        socket.use { sock ->
-            sock.soTimeout = 10_000
-            val input = BufferedInputStream(sock.getInputStream())
-            val req = readHttpRequest(input) ?: return
-
-            val origin = req.headers["origin"]
-            if (origin != null && !isLoopbackOrigin(origin)) {
-                writeHttp(
-                    sock,
-                    403,
-                    "Forbidden",
-                    "application/json",
-                    """{"error":"Forbidden non-loopback Origin header"}""",
-                )
-                return
+    private suspend fun handleClient(socket: Socket, port: Int, gen: Long) {
+        try {
+            socket.soTimeout = 10_000
+            val input = BufferedInputStream(socket.getInputStream())
+            val req = when (val res = readHttpRequest(input)) {
+                is HttpReadResult.Ok -> res.req
+                HttpReadResult.TooLarge -> {
+                    writeHttp(
+                        socket,
+                        413,
+                        "Payload Too Large",
+                        "application/json",
+                        """{"error":"Request payload exceeds 1 MiB limit"}""",
+                        null,
+                    )
+                    return
+                }
+                HttpReadResult.BadRequest -> {
+                    writeHttp(
+                        socket,
+                        400,
+                        "Bad Request",
+                        "application/json",
+                        """{"error":"Malformed HTTP request"}""",
+                        null,
+                    )
+                    return
+                }
+                HttpReadResult.Closed -> return
             }
 
+            val rawOrigin = req.headers["origin"]
+            val allowedOrigin = if (rawOrigin != null) {
+                if (!isLoopbackOrigin(rawOrigin)) {
+                    writeHttp(
+                        socket,
+                        403,
+                        "Forbidden",
+                        "application/json",
+                        """{"error":"Forbidden non-loopback Origin header"}""",
+                        null,
+                    )
+                    return
+                }
+                rawOrigin.trim()
+            } else null
+
             if (req.method == "OPTIONS") {
-                writeHttp(sock, 204, "No Content", "text/plain", "")
+                writeHttp(socket, 204, "No Content", "text/plain", "", allowedOrigin)
                 return
             }
 
             val path = req.target.substringBefore('?')
+            val query = req.target.substringAfter('?', "")
             val settings = bridge.getSettings()
             if (path != "/health" && settings.mcpRequireAuth && settings.mcpAuthToken.isNotBlank()) {
                 val auth = req.headers["authorization"].orEmpty()
                 val provided = auth.removePrefix("Bearer ").removePrefix("bearer ").trim()
                 if (!constantTimeEquals(provided, settings.mcpAuthToken.trim())) {
                     writeHttp(
-                        sock,
+                        socket,
                         401,
                         "Unauthorized",
                         "application/json",
                         """{"error":"Unauthorized: missing or invalid Bearer token"}""",
+                        allowedOrigin,
                     )
                     return
                 }
@@ -142,27 +223,92 @@ class McpHttpServer(
             when {
                 req.method == "GET" && (path == "/health" || path == "/" || path == "/json") -> {
                     val info = buildDebugInfo(bridge, port).toString()
-                    writeHttp(sock, 200, "OK", "application/json", info)
+                    writeHttp(socket, 200, "OK", "application/json", info, allowedOrigin)
+                }
+                req.method == "GET" && path == "/sse" -> {
+                    serveSseStream(socket, allowedOrigin, gen)
                 }
                 req.method == "POST" && (path == "/mcp" || path == "/message") -> {
+                    val ctype = req.headers["content-type"].orEmpty().lowercase()
+                    if (req.body.isNotBlank() && !ctype.contains("application/json")) {
+                        writeHttp(
+                            socket,
+                            415,
+                            "Unsupported Media Type",
+                            "application/json",
+                            """{"error":"Content-Type must be application/json"}""",
+                            allowedOrigin,
+                        )
+                        return
+                    }
                     onStatusChange(port, null, 1L)
-                    val out = runBlocking { processJsonRpcPayload(req.body, bridge, port) }
-                    if (out == null) {
-                        writeHttp(sock, 202, "Accepted", "application/json", "")
+                    val out = processJsonRpcPayload(req.body, bridge, port)
+                    val sid = if (path == "/message") extractQueryParam(query, "sessionId") else null
+                    val sseQueue = sid?.let { sseSessions[it] }
+                    if (sseQueue != null) {
+                        if (out != null) {
+                            sseQueue.offer(out)
+                        }
+                        writeHttp(socket, 202, "Accepted", "application/json", "", allowedOrigin)
+                    } else if (out == null) {
+                        writeHttp(socket, 202, "Accepted", "application/json", "", allowedOrigin)
                     } else {
-                        writeHttp(sock, 200, "OK", "application/json", out)
+                        val isBadBatch = req.body.trim() == "[]" && out.contains("-32600")
+                        if (isBadBatch) {
+                            writeHttp(socket, 400, "Bad Request", "application/json", out, allowedOrigin)
+                        } else {
+                            writeHttp(socket, 200, "OK", "application/json", out, allowedOrigin)
+                        }
                     }
                 }
                 else -> {
                     writeHttp(
-                        sock,
+                        socket,
                         404,
                         "Not Found",
                         "application/json",
-                        """{"error":"Not found","endpoints":["/mcp","/health","/json"]}""",
+                        """{"error":"Not found","endpoints":["/mcp","/sse","/message","/health","/json"]}""",
+                        allowedOrigin,
                     )
                 }
             }
+        } catch (_: Throwable) {
+            // Best-effort connection cleanup on client drop / socket reset.
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun serveSseStream(socket: Socket, allowedOrigin: String?, gen: Long) {
+        val sid = UUID.randomUUID().toString()
+        val queue = LinkedBlockingQueue<String>(128)
+        sseSessions[sid] = queue
+        try {
+            socket.soTimeout = 0
+            val out = socket.getOutputStream()
+            val hdr = buildString {
+                append("HTTP/1.1 200 OK\r\n")
+                append("Content-Type: text/event-stream\r\n")
+                append("Cache-Control: no-cache, no-store\r\n")
+                append("Connection: keep-alive\r\n")
+                append("Access-Control-Allow-Origin: ").append(allowedOrigin ?: "http://127.0.0.1").append("\r\n")
+                append("Vary: Origin\r\n\r\n")
+            }
+            out.write(hdr.toByteArray(StandardCharsets.US_ASCII))
+            out.write("event: endpoint\ndata: /message?sessionId=$sid\n\n".toByteArray(StandardCharsets.UTF_8))
+            out.flush()
+
+            while (!socket.isClosed && generation.get() == gen && sseSessions.containsKey(sid)) {
+                val msg = queue.poll(25, TimeUnit.SECONDS)
+                val chunk = if (msg == null) ": keepalive\n\n" else "event: message\ndata: $msg\n\n"
+                out.write(chunk.toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+            }
+        } catch (_: Throwable) {
+            // Stream closed by remote client.
+        } finally {
+            sseSessions.remove(sid)
+            runCatching { socket.close() }
         }
     }
 
@@ -183,11 +329,13 @@ class McpHttpServer(
         }
 
         fun isLoopbackOrigin(origin: String): Boolean {
-            val trimmed = origin.trim().lowercase()
+            val trimmed = origin.trim()
             if (trimmed.isEmpty()) return true
-            return trimmed.startsWith("http://127.0.0.1") ||
-                trimmed.startsWith("http://localhost") ||
-                trimmed.startsWith("http://[::1]")
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            if (scheme != "http" && scheme != "https") return false
+            val host = uri.host?.lowercase()?.trim('[', ']') ?: return false
+            return host == "127.0.0.1" || host == "localhost" || host == "::1"
         }
 
         suspend fun processJsonRpcPayload(
@@ -199,10 +347,15 @@ class McpHttpServer(
                 ?: return jsonRpcError(null, -32700, "Invalid JSON-RPC payload").toString()
 
             return if (parsed is JsonArray) {
-                val results = parsed.mapNotNull { el ->
-                    (el as? JsonObject)?.let { handleSingleJsonRpc(it, bridge, port) }
+                if (parsed.isEmpty()) {
+                    return jsonRpcError(null, -32600, "Invalid Request: empty batch").toString()
                 }
-                JsonArray(results).toString()
+                val results = parsed.mapNotNull { el ->
+                    val obj = el as? JsonObject
+                    if (obj == null) jsonRpcError(null, -32600, "Invalid Request")
+                    else handleSingleJsonRpc(obj, bridge, port)
+                }
+                if (results.isEmpty()) null else JsonArray(results).toString()
             } else if (parsed is JsonObject) {
                 handleSingleJsonRpc(parsed, bridge, port)?.toString()
             } else {
@@ -219,7 +372,7 @@ class McpHttpServer(
             val method = req["method"]?.jsonPrimitive?.content.orEmpty()
             val params = req["params"] as? JsonObject ?: JsonObject(emptyMap())
 
-            if (method == "notifications/initialized" || method == "notifications/cancelled") {
+            if (method.startsWith("notifications/") || (id == null && req["method"] != null && !req.containsKey("id"))) {
                 return null
             }
 
@@ -571,6 +724,15 @@ class McpHttpServer(
             })
         }
 
+        private const val MAX_HTTP_BODY_BYTES = 1024 * 1024
+
+        private sealed interface HttpReadResult {
+            data class Ok(val req: RawHttpRequest) : HttpReadResult
+            data object TooLarge : HttpReadResult
+            data object BadRequest : HttpReadResult
+            data object Closed : HttpReadResult
+        }
+
         private data class RawHttpRequest(
             val method: String,
             val target: String,
@@ -578,12 +740,34 @@ class McpHttpServer(
             val body: String,
         )
 
-        private fun readHttpRequest(input: BufferedInputStream): RawHttpRequest? {
+        private fun extractQueryParam(query: String, key: String): String? =
+            query.split('&').firstNotNullOfOrNull { pair ->
+                val eq = pair.indexOf('=')
+                if (eq > 0 && pair.substring(0, eq) == key) pair.substring(eq + 1) else null
+            }
+
+        private fun readCrLfLine(input: BufferedInputStream): String? {
+            val buf = ByteArrayOutputStream()
+            var prev = -1
+            while (buf.size() < 4096) {
+                val b = input.read()
+                if (b == -1) return null
+                buf.write(b)
+                if (prev == '\r'.code && b == '\n'.code) {
+                    val bytes = buf.toByteArray()
+                    return String(bytes, 0, bytes.size - 2, StandardCharsets.US_ASCII)
+                }
+                prev = b
+            }
+            return null
+        }
+
+        private fun readHttpRequest(input: BufferedInputStream): HttpReadResult {
             val headerBuf = ByteArrayOutputStream()
             var state = 0
             while (headerBuf.size() < 32_768) {
                 val b = input.read()
-                if (b == -1) return null
+                if (b == -1) return HttpReadResult.Closed
                 headerBuf.write(b)
                 state = when (state) {
                     0 -> if (b == '\r'.code) 1 else 0
@@ -593,11 +777,12 @@ class McpHttpServer(
                     else -> 0
                 }
             }
+            if (state != 3) return HttpReadResult.BadRequest
 
             val headerStr = headerBuf.toByteArray().toString(StandardCharsets.UTF_8)
                 .trimEnd('\r', '\n')
             val lines = headerStr.split("\r\n")
-            if (lines.isEmpty()) return null
+            if (lines.isEmpty()) return HttpReadResult.BadRequest
             val firstParts = lines[0].split(' ', limit = 3)
             val method = firstParts.getOrNull(0)?.uppercase().orEmpty()
             val target = firstParts.getOrNull(1) ?: "/"
@@ -611,20 +796,54 @@ class McpHttpServer(
                 }
             }
 
-            val contentLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 1024 * 1024)
-            val bodyBytes = ByteArray(contentLen)
-            var read = 0
-            while (read < contentLen) {
-                val n = input.read(bodyBytes, read, contentLen - read)
-                if (n <= 0) break
-                read += n
+            val transferEnc = headers["transfer-encoding"]?.lowercase().orEmpty()
+            val bodyStr = if (transferEnc.contains("chunked")) {
+                val out = ByteArrayOutputStream()
+                while (true) {
+                    val sizeLine = readCrLfLine(input) ?: return HttpReadResult.BadRequest
+                    val chunkSize = sizeLine.substringBefore(';').trim().toIntOrNull(16)
+                        ?: return HttpReadResult.BadRequest
+                    if (chunkSize == 0) {
+                        while (true) {
+                            val trailer = readCrLfLine(input) ?: break
+                            if (trailer.isEmpty()) break
+                        }
+                        break
+                    }
+                    if (out.size() + chunkSize > MAX_HTTP_BODY_BYTES) return HttpReadResult.TooLarge
+                    val chunk = ByteArray(chunkSize)
+                    var off = 0
+                    while (off < chunkSize) {
+                        val n = input.read(chunk, off, chunkSize - off)
+                        if (n <= 0) return HttpReadResult.BadRequest
+                        off += n
+                    }
+                    out.write(chunk)
+                    val crlf = readCrLfLine(input)
+                    if (crlf == null || crlf.isNotEmpty()) return HttpReadResult.BadRequest
+                }
+                String(out.toByteArray(), StandardCharsets.UTF_8)
+            } else {
+                val contentLenRaw = headers["content-length"]?.toIntOrNull() ?: 0
+                if (contentLenRaw < 0) return HttpReadResult.BadRequest
+                if (contentLenRaw > MAX_HTTP_BODY_BYTES) return HttpReadResult.TooLarge
+                val bodyBytes = ByteArray(contentLenRaw)
+                var read = 0
+                while (read < contentLenRaw) {
+                    val n = input.read(bodyBytes, read, contentLenRaw - read)
+                    if (n <= 0) break
+                    read += n
+                }
+                String(bodyBytes, 0, read, StandardCharsets.UTF_8)
             }
 
-            return RawHttpRequest(
-                method = method,
-                target = target,
-                headers = headers,
-                body = String(bodyBytes, 0, read, StandardCharsets.UTF_8),
+            return HttpReadResult.Ok(
+                RawHttpRequest(
+                    method = method,
+                    target = target,
+                    headers = headers,
+                    body = bodyStr,
+                ),
             )
         }
 
@@ -634,13 +853,15 @@ class McpHttpServer(
             reason: String,
             contentType: String,
             body: String,
+            allowedOrigin: String?,
         ) {
             val bytes = body.toByteArray(StandardCharsets.UTF_8)
             val hdr = buildString {
                 append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
                 append("Content-Type: ").append(contentType).append("\r\n")
                 append("Content-Length: ").append(bytes.size).append("\r\n")
-                append("Access-Control-Allow-Origin: http://127.0.0.1\r\n")
+                append("Access-Control-Allow-Origin: ").append(allowedOrigin ?: "http://127.0.0.1").append("\r\n")
+                append("Vary: Origin\r\n")
                 append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
                 append("Access-Control-Allow-Headers: Content-Type, Authorization, Mcp-Session-Id\r\n")
                 append("Cache-Control: no-store\r\n")

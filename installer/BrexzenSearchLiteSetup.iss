@@ -90,6 +90,8 @@ Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite"; Valu
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Brexzen Search Lite"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Lightweight WebView2 Space & Document browser built with Rust & React"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "{#MyAppProgId}"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "{#MyAppProgId}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\BrexzenSearchLite\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "{#MyAppProgId}"
@@ -117,5 +119,11 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 [Run]
 Filename: "icacls.exe"; Parameters: """{app}"" /grant ""*S-1-15-2-1:(OI)(CI)(RX)"" /grant ""*S-1-15-2-2:(OI)(CI)(RX)"" /grant ""*S-1-5-32-545:(OI)(CI)(RX)"" /T /Q"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Check: ShouldRelaunchAfterSilent; Flags: nowait runasoriginaluser
 
 #include "shared-setup-ui.iss"
+
+function ShouldRelaunchAfterSilent: Boolean;
+begin
+  Result := (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;

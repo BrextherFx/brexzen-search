@@ -407,6 +407,9 @@ export function WelcomeModal() {
                       </button>
                     ))}
                   </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, marginBottom: 2 }}>
+                    Custom Role
+                  </div>
                   <input
                     className="field-input"
                     name="memberRole"

@@ -380,8 +380,10 @@ fun ManagementHubScreen(
 
                         item {
                             var targetHost by remember(activeHost) { mutableStateOf(activeHost.ifBlank { "example.com" }) }
-                            val existing = ws.sitePermissions.find { it.host.equals(targetHost, ignoreCase = true) }
-                                ?: SitePermissionRule(host = targetHost)
+                            val cleanTargetHost = UrlClassifier.extractHost(targetHost)
+                                .ifBlank { targetHost.trim().lowercase().removePrefix("www.") }
+                            val existing = ws.sitePermissions.find { it.host.equals(cleanTargetHost, ignoreCase = true) }
+                                ?: SitePermissionRule(host = cleanTargetHost)
 
                             SectionBlock("Per-Site Permissions Manager") {
                                 OutlinedTextField(
@@ -392,19 +394,19 @@ fun ManagementHubScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 ToggleManageRow("Shield Enabled on Site", "Block ads & trackers", existing.shieldEnabled) { v ->
-                                    vm.upsertSitePermission(existing.copy(host = targetHost, shieldEnabled = v))
+                                    if (cleanTargetHost.isNotBlank()) vm.upsertSitePermission(existing.copy(host = cleanTargetHost, shieldEnabled = v))
                                 }
                                 ToggleManageRow("JavaScript Allowed", "Disable JS on untrusted sites", existing.jsEnabled) { v ->
-                                    vm.upsertSitePermission(existing.copy(host = targetHost, jsEnabled = v))
+                                    if (cleanTargetHost.isNotBlank()) vm.upsertSitePermission(existing.copy(host = cleanTargetHost, jsEnabled = v))
                                 }
                                 ToggleManageRow("Cookies Allowed", "Allow site session cookies", existing.cookiesEnabled) { v ->
-                                    vm.upsertSitePermission(existing.copy(host = targetHost, cookiesEnabled = v))
+                                    if (cleanTargetHost.isNotBlank()) vm.upsertSitePermission(existing.copy(host = cleanTargetHost, cookiesEnabled = v))
                                 }
                                 ToggleManageRow("Force Dusk Dark Mode", "Apply adaptive dark style", existing.forceDark) { v ->
-                                    vm.upsertSitePermission(existing.copy(host = targetHost, forceDark = v))
+                                    if (cleanTargetHost.isNotBlank()) vm.upsertSitePermission(existing.copy(host = cleanTargetHost, forceDark = v))
                                 }
                                 ToggleManageRow("Request Desktop View", "Identify as Windows Chrome", existing.desktopMode) { v ->
-                                    vm.upsertSitePermission(existing.copy(host = targetHost, desktopMode = v))
+                                    if (cleanTargetHost.isNotBlank()) vm.upsertSitePermission(existing.copy(host = cleanTargetHost, desktopMode = v))
                                 }
                             }
                         }
@@ -805,14 +807,35 @@ fun ManagementHubScreen(
                                     vm.setMcpServerEnabled(v)
                                 }
 
+                                var customPortDraft by remember(settings.mcpPort) { mutableStateOf(settings.mcpPort.toString()) }
                                 Text("MCP Port (${settings.mcpPort})", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf(9229, 9230, 9333).forEach { port ->
                                         FilterChip(
                                             selected = settings.mcpPort == port,
                                             onClick = { vm.updateMcpPort(port) },
                                             label = { Text("$port") },
                                         )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = customPortDraft,
+                                        onValueChange = { s -> customPortDraft = s.filter(Char::isDigit).take(5) },
+                                        label = { Text("Custom Port (1024-65535)") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedButton(onClick = {
+                                        val parsed = customPortDraft.toIntOrNull()
+                                        if (parsed != null && parsed in 1024..65535) {
+                                            vm.updateMcpPort(parsed)
+                                            vm.showToast("MCP port updated to $parsed")
+                                        } else {
+                                            vm.showToast("Enter a valid TCP port (1024-65535)")
+                                        }
+                                    }) {
+                                        Text("Apply")
                                     }
                                 }
 

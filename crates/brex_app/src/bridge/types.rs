@@ -289,9 +289,32 @@ pub struct BrowserState {
     pub import_preview_cache: Option<ImportPreview>,
     pub revealed_credentials: HashMap<Uuid, String>,
     pub mcp_listening_port: Option<u16>,
+    pub cli_mcp_port: Option<u16>,
+    pub mcp_generation: u64,
     pub mcp_error: Option<String>,
     pub mcp_request_count: u64,
     pub remote_debug_active_port: Option<u16>,
     pub remote_debug_engine: String,
     pub current_exe_path: String,
+}
+
+impl BrowserState {
+    /// Clears transient per-session/per-profile state before switching or creating a profile.
+    pub fn clear_ephemeral_profile_state(&mut self) {
+        self.recent_tab_history.clear();
+        self.closed_tab_stack.clear();
+        self.peek_url = None;
+        self.ai_messages.clear();
+        self.space_ai_messages.clear();
+        self.ai_page_context_title.clear();
+        self.ai_page_context_url.clear();
+        self.ai_page_text.clear();
+        self.ai_page_injection_warning = false;
+        self.suggested_link_rule = None;
+        self.last_page_snapshots.clear();
+        self.tab_blocked_counts.clear();
+        self.consent_queue.clear();
+        self.import_preview_cache = None;
+        self.revealed_credentials.clear();
+    }
 }

@@ -2,8 +2,10 @@ package com.brexther.brexsearch.ui.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
@@ -17,6 +19,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import com.brexther.brexsearch.core.BlockVerdict
 import com.brexther.brexsearch.core.ClickTrackerStripper
 import com.brexther.brexsearch.core.ShieldEngine
@@ -47,9 +50,11 @@ class WebViewHostManager(
 ) {
     private val appCtx = appContext.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val pool = mutableMapOf<String, WebView>()
-    private val currentDocHosts = mutableMapOf<String, String>()
-    private val lastLoadedUrls = mutableMapOf<String, String>()
+    private val pool = ConcurrentHashMap<String, WebView>()
+    private val currentDocHosts = ConcurrentHashMap<String, String>()
+    private val lastLoadedUrls = ConcurrentHashMap<String, String>()
+    private val activeEvalDeferreds = ConcurrentHashMap<String, MutableList<CompletableDeferred<Result<String>>>>()
+    private val pendingReadyWaiters = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val desktopAgents = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -63,6 +68,10 @@ class WebViewHostManager(
         val existing = pool[paneKey]
         if (existing != null) {
             (existing.context as? MutableContextWrapper)?.baseContext = hostContext
+            if (targetUrl.isNotBlank() && !targetUrl.startsWith("brex://")) {
+                val nextHost = UrlClassifier.extractHost(targetUrl)
+                if (nextHost.isNotBlank()) currentDocHosts[paneKey] = nextHost
+            }
             applyDynamicSettings(existing, tabId, currentDocHosts[paneKey].orEmpty())
             if (targetUrl.isNotBlank() && lastLoadedUrls[paneKey] != targetUrl && !targetUrl.startsWith("brex://")) {
                 lastLoadedUrls[paneKey] = targetUrl
@@ -138,7 +147,12 @@ class WebViewHostManager(
                     if (low.startsWith("file:") || low.startsWith("content:") || low.startsWith("javascript:") || low.startsWith("data:")) {
                         return true
                     }
+                    val isMainFrame = request?.isForMainFrame != false
                     if (!low.startsWith("http://") && !low.startsWith("https://")) {
+                        if (!isMainFrame) return false
+                        return tryLaunchExternalUri(raw)
+                    }
+                    if (!isMainFrame) {
                         return false
                     }
                     val s = callbacks.getSettings()
@@ -147,6 +161,8 @@ class WebViewHostManager(
                         next = ClickTrackerStripper.strip(next)
                     }
                     if (next != raw && view != null) {
+                        currentDocHosts[paneKey] = UrlClassifier.extractHost(next)
+                        lastLoadedUrls[paneKey] = next
                         view.loadUrl(next)
                         return true
                     }
@@ -169,6 +185,7 @@ class WebViewHostManager(
                     val host = UrlClassifier.extractHost(safeUrl)
                     currentDocHosts[paneKey] = host
                     lastLoadedUrls[paneKey] = safeUrl
+                    pendingReadyWaiters.remove(paneKey)?.complete(Unit)
                     val w = view ?: return
                     injectShieldAndUserscripts(w, host)
                     if (!isSecondaryPane) {
@@ -257,10 +274,64 @@ class WebViewHostManager(
         }
     }
 
+    fun invalidateLoadedUrl(paneKey: String) {
+        lastLoadedUrls.remove(paneKey)
+    }
+
+    suspend fun ensureLoadedAndReady(tabId: String, targetUrl: String) {
+        val paneKey = "${tabId}_main"
+        if (pool.containsKey(paneKey) || targetUrl.isBlank() || targetUrl.startsWith("brex://")) {
+            return
+        }
+        val ready = CompletableDeferred<Unit>()
+        pendingReadyWaiters[paneKey] = ready
+        mainHandler.post {
+            runCatching {
+                obtainWebView(appCtx, paneKey, tabId, targetUrl, isSecondaryPane = false)
+            }.onFailure {
+                pendingReadyWaiters.remove(paneKey)?.complete(Unit)
+            }
+        }
+        withTimeoutOrNull(6_000L) { ready.await() }
+        pendingReadyWaiters.remove(paneKey)
+    }
+
+    private fun tryLaunchExternalUri(raw: String): Boolean {
+        return runCatching {
+            val intent = if (raw.startsWith("intent:", ignoreCase = true)) {
+                Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(raw))
+            }.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+            if (intent.resolveActivity(appCtx.packageManager) != null) {
+                appCtx.startActivity(intent)
+                true
+            } else {
+                val fallback = intent.getStringExtra("browser_fallback_url")
+                if (!fallback.isNullOrBlank() && (fallback.startsWith("http://") || fallback.startsWith("https://"))) {
+                    false
+                } else {
+                    true
+                }
+            }
+        }.getOrDefault(true)
+    }
+
     fun getWebView(paneKey: String): WebView? = pool[paneKey]
 
     fun reload(paneKey: String) {
-        pool[paneKey]?.reload()
+        val wv = pool[paneKey] ?: return
+        val cur = wv.url
+        if (!cur.isNullOrBlank()) {
+            wv.reload()
+        } else {
+            lastLoadedUrls[paneKey]?.let { u ->
+                if (!u.startsWith("brex://")) wv.loadUrl(u)
+            }
+        }
     }
 
     fun goBack(paneKey: String): Boolean {
@@ -287,13 +358,20 @@ class WebViewHostManager(
     }
 
     fun setRemoteDebuggingEnabled(enabled: Boolean) {
-        mainHandler.post {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             runCatching { WebView.setWebContentsDebuggingEnabled(enabled) }
+        } else {
+            mainHandler.post {
+                runCatching { WebView.setWebContentsDebuggingEnabled(enabled) }
+            }
         }
     }
 
     suspend fun evaluateJs(paneKey: String, script: String): Result<String> {
         val deferred = CompletableDeferred<Result<String>>()
+        activeEvalDeferreds.computeIfAbsent(paneKey) { mutableListOf() }.let { list ->
+            synchronized(list) { list.add(deferred) }
+        }
         mainHandler.post {
             val wv = pool[paneKey]
             if (wv == null) {
@@ -320,8 +398,14 @@ class WebViewHostManager(
                 }
             }
         }
-        return withTimeoutOrNull(8_000L) { deferred.await() }
-            ?: Result.failure(IllegalStateException("Timed out executing JavaScript in WebView."))
+        return try {
+            withTimeoutOrNull(8_000L) { deferred.await() }
+                ?: Result.failure(IllegalStateException("Timed out executing JavaScript in WebView."))
+        } finally {
+            activeEvalDeferreds[paneKey]?.let { list ->
+                synchronized(list) { list.remove(deferred) }
+            }
+        }
     }
 
     suspend fun extractPageSnapshot(paneKey: String): Triple<String, String, String>? {
@@ -361,6 +445,14 @@ class WebViewHostManager(
     }
 
     fun destroyPane(paneKey: String) {
+        pendingReadyWaiters.remove(paneKey)?.complete(Unit)
+        activeEvalDeferreds.remove(paneKey)?.let { list ->
+            val err = Result.failure<String>(IllegalStateException("WebView pane '$paneKey' was destroyed."))
+            synchronized(list) {
+                list.forEach { it.complete(err) }
+                list.clear()
+            }
+        }
         val wv = pool.remove(paneKey)
         currentDocHosts.remove(paneKey)
         lastLoadedUrls.remove(paneKey)
@@ -387,6 +479,16 @@ class WebViewHostManager(
     }
 
     fun destroyAll() {
+        pendingReadyWaiters.values.forEach { it.complete(Unit) }
+        pendingReadyWaiters.clear()
+        val err = Result.failure<String>(IllegalStateException("WebView host destroyed."))
+        activeEvalDeferreds.values.forEach { list ->
+            synchronized(list) {
+                list.forEach { it.complete(err) }
+                list.clear()
+            }
+        }
+        activeEvalDeferreds.clear()
         pool.values.forEach {
             it.stopLoading()
             it.destroy()

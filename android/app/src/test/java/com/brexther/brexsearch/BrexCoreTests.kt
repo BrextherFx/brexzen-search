@@ -269,8 +269,29 @@ class BrexCoreTests {
         assertEquals("150", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=VLOOKUP(\"Feb\",A2:B4,2,FALSE)", doc.sheets, 0).getOrThrow())
         assertEquals("200", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=INDEX(B2:B4,MATCH(\"Mar\",A2:A4,0))", doc.sheets, 0).getOrThrow())
         assertEquals("Safe", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=IFERROR(1/0,\"Safe\")", doc.sheets, 0).getOrThrow())
+        assertEquals("Safe", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=IFERROR(1/0+1,\"Safe\")", doc.sheets, 0).getOrThrow())
+        assertEquals("Safe", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=IFERROR(MissingSheet!A1+1,\"Safe\")", doc.sheets, 0).getOrThrow())
+        assertEquals("1", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=COUNTIF(A2:A4,\"J*\")", doc.sheets, 0).getOrThrow())
+        assertEquals("TRUE", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=AND(1<2,5>3)", doc.sheets, 0).getOrThrow())
+        assertEquals("900", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=SUM(B2:B1048576)", doc.sheets, 0).getOrThrow())
         assertEquals("103.28", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=ROUND(PMT(0.06/12,12,-1200),2)", doc.sheets, 0).getOrThrow())
         assertEquals("Jan-Feb-Mar", com.brexther.brexsearch.core.ExcelFormulaEngine.evaluate("=TEXTJOIN(\"-\",TRUE,A2:A4)", doc.sheets, 0).getOrThrow())
         assertTrue(com.brexther.brexsearch.core.ExcelFormulaEngine.functionCatalog.size >= 75)
+
+        // DOCX multi-paragraph table cell spacing & XLSX phonetic <rPh> / relative path checks
+        val docxBytes = zipBytes(
+            "word/document.xml" to """<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Hello</w:t></w:r></w:p><w:p><w:r><w:t>World</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>""",
+        )
+        val docx = com.brexther.brexsearch.core.DocumentEngine.parseBytes("tbl.docx", docxBytes)
+        assertTrue(docx.rawText.contains("Hello World"))
+
+        val relXlsx = zipBytes(
+            "xl/workbook.xml" to """<?xml version="1.0"?><workbook><sheets><sheet name="Main" r:id="rId1"/></sheets></workbook>""",
+            "xl/_rels/workbook.xml.rels" to """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="./worksheets/sheet1.xml"/></Relationships>""",
+            "xl/sharedStrings.xml" to """<?xml version="1.0"?><sst><si><t>Tokyo</t><rPh><t>トウキョウ</t></rPh></si></sst>""",
+            "xl/worksheets/sheet1.xml" to """<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>""",
+        )
+        val relDoc = com.brexther.brexsearch.core.DocumentEngine.parseBytes("rel.xlsx", relXlsx)
+        assertEquals("Tokyo", relDoc.sheets[0].rows[0][0])
     }
 }

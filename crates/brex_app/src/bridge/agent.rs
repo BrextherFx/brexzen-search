@@ -13,6 +13,62 @@ use uuid::Uuid;
 
 use super::*;
 
+impl AppState {
+    /// Resolves and normalizes a URL for MCP or IPC agent tabs, rejecting dangerous or non-navigable schemes
+    /// and routing local document paths to the built-in Document Studio (`search://doc?path=...`).
+    pub(crate) fn normalize_agent_url(raw_url: &str) -> Result<String, String> {
+        let trimmed = raw_url.trim();
+        if trimmed.is_empty() {
+            return Err("Parameter 'url' must not be empty.".to_string());
+        }
+        let Some(mut normalized) = UrlClassifier::try_normalize_navigable_url(trimmed, true) else {
+            return Err(format!("Unsupported or invalid URL scheme: '{trimmed}'"));
+        };
+        if normalized.to_ascii_lowercase().starts_with("mailto:") {
+            return Err(format!("Unsupported or non-browsable URL scheme: '{trimmed}'"));
+        }
+        if let Some(doc_url) = Self::rewrite_file_url_if_doc(&normalized) {
+            normalized = doc_url;
+        }
+        Ok(normalized)
+    }
+
+    /// Polls `HostCommand::AgentWaitFor` synchronously at 120ms intervals up to `timeout_ms` (clamped 100..=30000ms)
+    /// so WebView2, CEF, and WebKitGTK share reliable non-blocking wait semantics without JS async-IIFE or UAF bugs.
+    pub(crate) async fn poll_wait_for(
+        &self,
+        tab_id: Uuid,
+        selector: Option<String>,
+        text: Option<String>,
+        timeout_ms: u32,
+    ) -> bool {
+        let clamped = timeout_ms.clamp(100, 30_000) as u64;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(clamped);
+        loop {
+            let (tx, rx) = oneshot::channel();
+            self.emit(HostCommand::AgentWaitFor {
+                tab_id,
+                selector: selector.clone(),
+                text: text.clone(),
+                timeout_ms: 0,
+                reply: tx,
+            });
+            if matches!(
+                tokio::time::timeout(std::time::Duration::from_millis(800), rx).await,
+                Ok(Ok(true))
+            ) {
+                return true;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let step = std::time::Duration::from_millis(120).min(deadline.saturating_duration_since(now));
+            tokio::time::sleep(step).await;
+        }
+    }
+}
+
 impl AgentBrowserBridge for AppState {
     fn is_coding_agents_enabled(&self) -> bool {
         self.inner.read().unwrap().settings.coding_agents_enabled
@@ -35,13 +91,13 @@ impl AgentBrowserBridge for AppState {
     }
 
     async fn open_agent_tab(&self, url: &str, space_id: Option<Uuid>) -> anyhow::Result<AgentTabSummary> {
-        let normalized = UrlClassifier::try_normalize_navigable_url(url, true)
-            .unwrap_or_else(|| url.to_string());
+        let normalized = Self::normalize_agent_url(url).map_err(anyhow::Error::msg)?;
         let tid = {
             let mut g = self.inner.write().unwrap();
             let sid = space_id.unwrap_or(g.active_space_id);
             let mut tab = TabItem::new(sid, &normalized);
             tab.is_agent_owned = true;
+            tab.is_loading = Self::is_live_web_url(&normalized);
             let id = tab.id;
             g.snapshot.tabs.push(tab);
             id
@@ -63,6 +119,7 @@ impl AgentBrowserBridge for AppState {
                 reload_from_origin: false,
             });
         }
+        self.persist_snapshot();
         self.emit(HostCommand::SyncChromeUi);
         Ok(AgentTabSummary {
             id: tid,
@@ -86,15 +143,13 @@ impl AgentBrowserBridge for AppState {
         text: Option<&str>,
         timeout_ms: u32,
     ) -> bool {
-        let (tx, rx) = oneshot::channel();
-        self.emit(HostCommand::AgentWaitFor {
+        self.poll_wait_for(
             tab_id,
-            selector: selector.map(str::to_string),
-            text: text.map(str::to_string),
+            selector.map(str::to_string),
+            text.map(str::to_string),
             timeout_ms,
-            reply: tx,
-        });
-        rx.await.unwrap_or(false)
+        )
+        .await
     }
 
     async fn act(

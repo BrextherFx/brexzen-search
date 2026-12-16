@@ -842,6 +842,11 @@ impl AppState {
                     self.sleep_tab_by_id(id);
                 }
             }
+            "wake_tab" => {
+                if let Some(id) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    self.select_tab(id);
+                }
+            }
             "select_space" | "switch_space" => {
                 if let Some(id) = msg.get("spaceId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     let mut g = self.inner.write().unwrap();
@@ -992,6 +997,7 @@ impl AppState {
                         g.snapshot = seed_snap;
                         g.active_space_id = seed_space_id;
                         g.active_tab_id = None;
+                        g.clear_ephemeral_profile_state();
                         g.transient_toast = Some(format!("Switched to profile '{}'", new_prof.name));
                     }
                     for tid in old_tabs {
@@ -1036,6 +1042,7 @@ impl AppState {
                             g.snapshot = next_snap;
                             g.active_space_id = next_space;
                             g.active_tab_id = next_active_tab;
+                            g.clear_ephemeral_profile_state();
                             let pname = g
                                 .profiles
                                 .iter()
@@ -1945,12 +1952,26 @@ impl AppState {
                     if let Ok(mut cur_val) = serde_json::to_value(&g.settings) {
                         if let Some(cur_obj) = cur_val.as_object_mut() {
                             for (k, v) in patch {
+                                if k == "proxy" {
+                                    if let Some(mode_str) = v.as_str() {
+                                        if let Some(proxy_obj) = cur_obj
+                                            .get_mut("proxy")
+                                            .and_then(|pv| pv.as_object_mut())
+                                        {
+                                            proxy_obj.insert("mode".to_string(), json!(mode_str));
+                                            continue;
+                                        }
+                                    }
+                                }
                                 cur_obj.insert(k.clone(), v.clone());
                             }
                             if let Ok(updated) = serde_json::from_value::<AppSettings>(cur_val) {
                                 g.settings = updated;
                             }
                         }
+                    }
+                    if patch.contains_key("mcpPort") {
+                        g.cli_mcp_port = None;
                     }
                     if g.settings.sidebar_hides_until_edge != prev_hide_edge {
                         g.sidebar_folded = g.settings.sidebar_hides_until_edge;
@@ -2080,13 +2101,32 @@ impl AppState {
                 }
             }
             "remove_space_route" => {
-                if let Some(site) = msg.get("site").and_then(|v| v.as_str()) {
-                    self.inner
-                        .write()
-                        .unwrap()
-                        .settings
-                        .space_link_routes
-                        .retain(|r| !r.site.eq_ignore_ascii_case(site));
+                let mut g = self.inner.write().unwrap();
+                let mut removed = false;
+                if let Some(idx) = msg.get("index").and_then(|v| v.as_u64()).map(|n| n as usize) {
+                    if idx < g.settings.space_link_routes.len() {
+                        let matches_site = msg
+                            .get("site")
+                            .and_then(|v| v.as_str())
+                            .map(|s| g.settings.space_link_routes[idx].site.eq_ignore_ascii_case(s))
+                            .unwrap_or(true);
+                        if matches_site {
+                            g.settings.space_link_routes.remove(idx);
+                            removed = true;
+                        }
+                    }
+                }
+                if !removed {
+                    if let Some(site) = msg.get("site").and_then(|v| v.as_str()) {
+                        let before = g.settings.space_link_routes.len();
+                        g.settings
+                            .space_link_routes
+                            .retain(|r| !r.site.eq_ignore_ascii_case(site));
+                        removed = g.settings.space_link_routes.len() != before;
+                    }
+                }
+                drop(g);
+                if removed {
                     self.persist_settings();
                     self.emit(HostCommand::SyncChromeUi);
                 }
@@ -2173,7 +2213,11 @@ impl AppState {
             }
             "update_permission" => {
                 if let Some(origin) = msg.get("origin").and_then(|v| v.as_str()) {
-                    let kind = msg.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                    let kind = msg
+                        .get("kind")
+                        .or_else(|| msg.get("permission"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
                     let choice: PermissionChoice = msg
                         .get("choice")
                         .and_then(|v| serde_json::from_value(v.clone()).ok())

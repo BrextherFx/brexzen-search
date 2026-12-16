@@ -151,6 +151,9 @@ class MainActivity : FragmentActivity() {
             ),
         )
 
+        webHost.setRemoteDebuggingEnabled(
+            BuildConfig.DEBUG || vm.uiState.value.workspace.settings.remoteDebuggingEnabled,
+        )
         handleExternalIntent(intent)
 
         setContent {
@@ -172,8 +175,24 @@ class MainActivity : FragmentActivity() {
 
             DisposableEffect(Unit) {
                 vm.attachWebHost(
-                    evaluator = { paneKey, script -> webHost.evaluateJs(paneKey, script) },
-                    reader = { paneKey -> webHost.extractPageSnapshot(paneKey) },
+                    evaluator = { paneKey, script ->
+                        val tabId = paneKey.removeSuffix("_main").removeSuffix("_split")
+                        val tab = vm.uiState.value.workspace.tabs.find { it.id == tabId && !it.isPrivate }
+                        if (webHost.getWebView(paneKey) == null && tab != null && !tab.isHome) {
+                            webHost.ensureLoadedAndReady(tab.id, tab.url)
+                        }
+                        webHost.evaluateJs(paneKey, script)
+                    },
+                    reader = { paneKey ->
+                        val tabId = paneKey.removeSuffix("_main").removeSuffix("_split")
+                        val tab = vm.uiState.value.workspace.tabs.find { it.id == tabId && !it.isPrivate }
+                        if (webHost.getWebView(paneKey) == null && tab != null && !tab.isHome) {
+                            webHost.ensureLoadedAndReady(tab.id, tab.url)
+                        }
+                        webHost.extractPageSnapshot(paneKey)
+                    },
+                    onDestroyTab = { tabId -> webHost.destroyTab(tabId) },
+                    onInvalidatePaneUrl = { paneKey -> webHost.invalidateLoadedUrl(paneKey) },
                 )
                 onDispose {
                     vm.detachWebHost()
@@ -217,6 +236,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        webHost.setRemoteDebuggingEnabled(
+            BuildConfig.DEBUG || vm.uiState.value.workspace.settings.remoteDebuggingEnabled,
+        )
         handleExternalIntent(intent)
     }
 

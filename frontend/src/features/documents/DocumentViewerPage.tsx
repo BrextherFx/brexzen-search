@@ -98,6 +98,55 @@ function highlightQuery(text: string, query: string): ReactNode {
   return parts.length ? parts : text;
 }
 
+function highlightMarkdownHtml(html: string, query: string): string {
+  const q = query.trim();
+  if (!q || typeof DOMParser === 'undefined') return html;
+  try {
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const qLow = q.toLowerCase();
+    const walker = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_TEXT);
+    const hits: Text[] = [];
+    let cur = walker.nextNode();
+    while (cur) {
+      const parentTag = cur.parentElement?.tagName;
+      if (
+        cur.nodeType === Node.TEXT_NODE &&
+        parentTag !== 'SCRIPT' &&
+        parentTag !== 'STYLE' &&
+        (cur.nodeValue || '').toLowerCase().includes(qLow)
+      ) {
+        hits.push(cur as Text);
+      }
+      cur = walker.nextNode();
+    }
+    for (const node of hits) {
+      const text = node.nodeValue || '';
+      const low = text.toLowerCase();
+      const frag = parsed.createDocumentFragment();
+      let cursor = 0;
+      let guard = 0;
+      while (cursor < text.length && guard < 80) {
+        const idx = low.indexOf(qLow, cursor);
+        if (idx < 0) {
+          frag.appendChild(parsed.createTextNode(text.slice(cursor)));
+          break;
+        }
+        if (idx > cursor) frag.appendChild(parsed.createTextNode(text.slice(cursor, idx)));
+        const mark = parsed.createElement('mark');
+        mark.className = 'doc-mark';
+        mark.textContent = text.slice(idx, idx + q.length);
+        frag.appendChild(mark);
+        cursor = idx + q.length;
+        guard++;
+      }
+      node.parentNode?.replaceChild(frag, node);
+    }
+    return parsed.body.innerHTML;
+  } catch {
+    return html;
+  }
+}
+
 export function DocumentViewerPage({ url, tabId, compact = false }: DocumentViewerPageProps) {
   const docPath = useMemo(() => extractDocumentPath(url), [url]);
   const docEntry = useBrowserStore((s) => (docPath ? s.documentsByPath[docPath] : undefined));
@@ -714,7 +763,9 @@ export function DocumentViewerPage({ url, tabId, compact = false }: DocumentView
               >
                 Eval
               </UiButton>
-              {lastExcelEval && lastExcelEval.path === doc.path ? (
+              {lastExcelEval &&
+              lastExcelEval.path === doc.path &&
+              (lastExcelEval.sheetIndex ?? activeSheetIdx) === activeSheetIdx ? (
                 <span className={`doc-fx-result ${lastExcelEval.ok ? '' : 'is-err'}`}>
                   {lastExcelEval.ok ? `= ${lastExcelEval.value ?? ''}` : lastExcelEval.error || '#ERROR!'}
                 </span>
@@ -969,7 +1020,9 @@ export function DocumentViewerPage({ url, tabId, compact = false }: DocumentView
           <article
             className="doc-prose"
             style={{ fontSize: `${15.5 * fontScale}px` }}
-            dangerouslySetInnerHTML={{ __html: doc.markdownHtml }}
+            dangerouslySetInnerHTML={{
+              __html: query.trim() ? highlightMarkdownHtml(doc.markdownHtml, query) : doc.markdownHtml,
+            }}
           />
         </div>
       )}

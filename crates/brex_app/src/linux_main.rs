@@ -107,6 +107,7 @@ fn main() {
         .find_map(|a| a.strip_prefix("--smoke-data-dir="))
         .map(PathBuf::from);
     let app = AppState::initialize(smoke_data_dir);
+    app.apply_cli_mcp_flags(&args);
     let cli_debug_port = args
         .iter()
         .find_map(|a| {
@@ -124,10 +125,12 @@ fn main() {
         }
     });
     if let Some(port) = active_debug_port {
-        let endpoint = format!("127.0.0.1:{port}");
+        let http_endpoint = format!("127.0.0.1:{port}");
+        let inspector_port = if port < 65535 { port + 1 } else { port - 1 };
+        let inspector_endpoint = format!("127.0.0.1:{inspector_port}");
         // Must be set before WebKitWebContext initializes so WebKitGTK opens Remote Inspector server.
-        std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", &endpoint);
-        std::env::set_var("WEBKIT_INSPECTOR_SERVER", &endpoint);
+        std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", &http_endpoint);
+        std::env::set_var("WEBKIT_INSPECTOR_SERVER", &inspector_endpoint);
         app.inner.write().unwrap().remote_debug_active_port = Some(port);
     }
 
@@ -161,19 +164,26 @@ fn main() {
 
     // Background Linux Integrations
     let app_ipc = Arc::clone(&app);
-    let _single_pipe = SingleInstancePipe::start(Some(&pipe_name), move |incoming| {
-        let mut opened = false;
-        for arg in incoming {
-            if arg.starts_with("--") || arg.trim().is_empty() {
-                continue;
+    let _single_pipe = if !bypass_single && smoke_data_dir.is_none() {
+        Some(SingleInstancePipe::start(Some(&pipe_name), move |incoming| {
+            let incoming_private = incoming.iter().any(|a| a == "--private");
+            let mut opened = false;
+            for arg in incoming {
+                if arg.starts_with("--") || arg.trim().is_empty() {
+                    continue;
+                }
+                app_ipc.open_or_navigate_tab(&arg, true, incoming_private, false, None);
+                opened = true;
             }
-            app_ipc.open_or_navigate_tab(&arg, true, false, false, None);
-            opened = true;
-        }
-        if !opened {
-            app_ipc.emit(HostCommand::WindowAction(WindowCmd::ActivateMain));
-        }
-    });
+            if incoming_private && !opened {
+                app_ipc.open_or_navigate_tab("about:blank", true, true, false, None);
+            } else if !opened {
+                app_ipc.emit(HostCommand::WindowAction(WindowCmd::ActivateMain));
+            }
+        }))
+    } else {
+        None
+    };
 
     let app_agent_count = Arc::clone(&app);
     let _agent_pipe = AgentPipeServer::start(
@@ -255,10 +265,16 @@ fn main() {
         }
     }
 
+    let start_private = args.iter().any(|a| a == "--private");
+    let mut opened_initial = false;
     for arg in &args {
         if !arg.starts_with("--") && !arg.trim().is_empty() {
-            app.open_or_navigate_tab(arg, false, false, false, None);
+            app.open_or_navigate_tab(arg, opened_initial, start_private, false, None);
+            opened_initial = true;
         }
+    }
+    if start_private && !opened_initial {
+        app.open_or_navigate_tab("about:blank", true, true, false, None);
     }
 
     if !has_smoke {

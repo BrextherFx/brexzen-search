@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ffi::{c_int, c_void, CString};
 use std::path::PathBuf;
 use std::ptr;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -25,9 +25,9 @@ use crate::bridge::{AppState, HostCommand, PaneBoundsSpec, RectSpec, WindowCmd};
 use crate::ui::{resolve_frontend_asset, SEARCH_ICON_PNG};
 
 use super::ffi::{
-    cstr_to_string, gboolean, gpointer, GError, GdkEventConfigure, GdkEventKey,
-    GdkEventWindowState, GdkRGBA, GtkWebKitApi, GDK_CONTROL_MASK, GDK_KEY_ESCAPE, GDK_KEY_F11,
-    GDK_KEY_F12, GDK_KEY_LEFT, GDK_KEY_PAGE_DOWN, GDK_KEY_PAGE_UP, GDK_KEY_PRESS_MASK,
+    cstr_to_string, gboolean, gpointer, jsc_value_to_option_string, GError, GdkEventConfigure,
+    GdkEventKey, GdkEventWindowState, GdkRGBA, GtkWebKitApi, GDK_CONTROL_MASK, GDK_KEY_ESCAPE,
+    GDK_KEY_F11, GDK_KEY_F12, GDK_KEY_LEFT, GDK_KEY_PAGE_DOWN, GDK_KEY_PAGE_UP, GDK_KEY_PRESS_MASK,
     GDK_KEY_RIGHT, GDK_KEY_TAB, GDK_MOD1_MASK, GDK_SHIFT_MASK, GDK_WINDOW_STATE_FULLSCREEN,
     GDK_WINDOW_STATE_MAXIMIZED, GFALSE, GTK_WINDOW_TOPLEVEL, GTRUE, G_SOURCE_REMOVE,
     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_LOAD_COMMITTED, WEBKIT_LOAD_FINISHED,
@@ -35,6 +35,33 @@ use super::ffi::{
     WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
     WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
 };
+
+fn sanitize_download_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let mut cleaned: String = base
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    cleaned = cleaned.trim_start_matches('.').trim().to_string();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return "download.bin".to_string();
+    }
+    if cleaned.chars().count() > 180 {
+        cleaned = cleaned.chars().take(180).collect();
+    }
+    cleaned
+}
+
+fn is_tab_wv_alive(host_weak: &Weak<RefCell<LinuxGtkHost>>, tab_id: Uuid, wv: gpointer) -> bool {
+    host_weak
+        .upgrade()
+        .and_then(|h| {
+            h.try_borrow()
+                .ok()
+                .map(|b| b.tabs.get(&tab_id).map(|t| t.wv == wv).unwrap_or(false))
+        })
+        .unwrap_or(false)
+}
 
 struct TabWebView {
     wv: gpointer,
@@ -228,6 +255,11 @@ impl LinuxGtkHost {
         unsafe {
             let title = CString::new("Brexzen Search").unwrap();
             (api.gtk_window_set_title)(window, title.as_ptr());
+            if let Some(set_wm) = api.gtk_window_set_wmclass {
+                if let Ok(wm) = CString::new("BrexzenSearchLinux") {
+                    set_wm(window, wm.as_ptr(), wm.as_ptr());
+                }
+            }
             (api.gtk_window_set_default_size)(window, init_w, init_h);
             // Frameless Chrome shell (matching custom TopBar/Sidebar controls) with drag-move/resize support.
             (api.gtk_window_set_decorated)(window, GFALSE);
@@ -456,13 +488,7 @@ impl LinuxGtkHost {
         ) {
             let ctx = &*(user_data as *const ChromeBridgeCtx);
             let jsc_val = (ctx.api.webkit_javascript_result_get_js_value)(js_res);
-            if jsc_val.is_null() {
-                return;
-            }
-            let s_ptr = (ctx.api.jsc_value_to_string)(jsc_val);
-            if !s_ptr.is_null() {
-                let raw = cstr_to_string(s_ptr);
-                (ctx.api.g_free)(s_ptr as gpointer);
+            if let Some(raw) = jsc_value_to_option_string(&ctx.api, jsc_val) {
                 ctx.app.handle_webview_message(&raw, None);
             }
         }
@@ -520,22 +546,41 @@ impl LinuxGtkHost {
             user_data: gpointer,
         ) -> gboolean {
             let ctx = &*(user_data as *const DownloadCallbackCtx);
-            let mut fname = cstr_to_string(suggested_filename);
-            if fname.trim().is_empty() {
+            let mut raw_fname = cstr_to_string(suggested_filename);
+            if raw_fname.trim().is_empty() {
                 let resp = (ctx.api.webkit_download_get_response)(dl);
                 if !resp.is_null() {
-                    fname = cstr_to_string((ctx.api.webkit_uri_response_get_suggested_filename)(resp));
+                    raw_fname =
+                        cstr_to_string((ctx.api.webkit_uri_response_get_suggested_filename)(resp));
                 }
             }
-            if fname.trim().is_empty() {
-                fname = "download.bin".to_string();
-            }
+            let fname = sanitize_download_filename(&raw_fname);
 
-            let folder = ctx.app.inner.read().unwrap().settings.downloads_folder.clone();
+            let (folder, ask_save) = {
+                let g = ctx.app.inner.read().unwrap();
+                (g.settings.downloads_folder.clone(), g.settings.ask_where_to_save)
+            };
             let dir = PathBuf::from(&folder);
             let _ = std::fs::create_dir_all(&dir);
-            let mut dest = dir.join(&fname);
-            if dest.exists() {
+            let mut dest = if ask_save {
+                match rfd::FileDialog::new()
+                    .set_title("Save Download As")
+                    .set_directory(&dir)
+                    .set_file_name(&fname)
+                    .save_file()
+                {
+                    Some(chosen) => chosen,
+                    None => {
+                        if let Some(cancel) = ctx.api.webkit_download_cancel {
+                            cancel(dl);
+                        }
+                        return GTRUE;
+                    }
+                }
+            } else {
+                dir.join(&fname)
+            };
+            if !ask_save && dest.exists() {
                 let stem = dest
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -980,6 +1025,7 @@ impl LinuxGtkHost {
             HostCommand::CloseTabWebView { tab_id } | HostCommand::DiscardTabWebView { tab_id } => {
                 if let Some(tw) = self.tabs.remove(&tab_id) {
                     unsafe {
+                        (self.api.gtk_widget_hide)(tw.wv);
                         (self.api.gtk_container_remove)(self.fixed, tw.wv);
                         (self.api.gtk_widget_destroy)(tw.wv);
                     }
@@ -1247,7 +1293,7 @@ impl LinuxGtkHost {
                 timeout_ms,
                 reply,
             } => {
-                if let Some(tw) = self.tabs.get(&tab_id) {
+                if let (Some(tw), Some(ref host_rc)) = (self.tabs.get(&tab_id), self.self_rc) {
                     let js = format!(
                         "Boolean(window.__search?.agentQueryMatch?.({}, {}))",
                         serde_json::to_string(&selector).unwrap_or_else(|_| "null".into()),
@@ -1255,29 +1301,45 @@ impl LinuxGtkHost {
                     );
                     let wv = tw.wv;
                     let api = Arc::clone(&self.api);
+                    let single_shot = timeout_ms <= 100;
                     let deadline = std::time::Instant::now()
-                        + std::time::Duration::from_millis(timeout_ms.clamp(200, 15000) as u64);
+                        + std::time::Duration::from_millis(timeout_ms.clamp(100, 15000) as u64);
 
                     struct WaitLoopCtx {
                         api: Arc<GtkWebKitApi>,
+                        host_weak: Weak<RefCell<LinuxGtkHost>>,
+                        tab_id: Uuid,
                         wv: gpointer,
                         js: String,
+                        single_shot: bool,
                         deadline: std::time::Instant,
                         reply: Option<tokio::sync::oneshot::Sender<bool>>,
                     }
 
-                    fn poll_once(ctx: Box<WaitLoopCtx>) {
+                    fn poll_once(mut ctx: Box<WaitLoopCtx>) {
+                        if !is_tab_wv_alive(&ctx.host_weak, ctx.tab_id, ctx.wv) {
+                            if let Some(tx) = ctx.reply.take() {
+                                let _ = tx.send(false);
+                            }
+                            return;
+                        }
                         let api_eval = Arc::clone(&ctx.api);
                         let wv_ptr = ctx.wv;
                         let js_str = ctx.js.clone();
                         unsafe {
+                            (api_eval.g_object_ref)(wv_ptr);
                             api_eval.eval_js(
                                 wv_ptr,
                                 &js_str,
                                 Some(Box::new(move |out| {
                                     let mut ctx = ctx;
+                                    (ctx.api.g_object_unref)(ctx.wv);
                                     let ok = out.as_deref().map(str::trim) == Some("true");
-                                    if ok || std::time::Instant::now() >= ctx.deadline {
+                                    if ok
+                                        || ctx.single_shot
+                                        || !is_tab_wv_alive(&ctx.host_weak, ctx.tab_id, ctx.wv)
+                                        || std::time::Instant::now() >= ctx.deadline
+                                    {
                                         if let Some(tx) = ctx.reply.take() {
                                             let _ = tx.send(ok);
                                         }
@@ -1300,8 +1362,11 @@ impl LinuxGtkHost {
 
                     poll_once(Box::new(WaitLoopCtx {
                         api,
+                        host_weak: Rc::downgrade(host_rc),
+                        tab_id,
                         wv,
                         js,
+                        single_shot,
                         deadline,
                         reply: Some(reply),
                     }));
@@ -1355,22 +1420,33 @@ impl LinuxGtkHost {
             } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     let wrapped = format!(
-                        "(()=>{{try{{const r=(0,eval)({});return JSON.stringify(r===undefined?null:r);}}catch(e){{return JSON.stringify({{__brexEvalErr:String(e)}});}}}})()",
+                        "JSON.stringify((()=>{{try{{const __r=(0,eval)({});return {{__brexEvalOk:true,__brexValue:__r===undefined?null:__r}};}}catch(e){{return {{__brexEvalOk:false,__brexError:String(e&&(e.stack||e.message)||e)}};}}}})());",
                         serde_json::to_string(&script).unwrap_or_else(|_| "\"\"".into())
                     );
                     let mut reply_opt = Some(reply);
+                    let wv = tw.wv;
+                    let api_eval = Arc::clone(&self.api);
                     unsafe {
+                        (api_eval.g_object_ref)(wv);
                         self.api.eval_js(
-                            tw.wv,
+                            wv,
                             &wrapped,
                             Some(Box::new(move |out| {
+                                (api_eval.g_object_unref)(wv);
                                 let Some(tx) = reply_opt.take() else {
                                     return;
                                 };
                                 match out {
                                     Some(raw) => {
                                         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                                            if let Some(err) = v.get("__brexEvalErr").and_then(|x| x.as_str()) {
+                                            if v.get("__brexEvalOk").and_then(|b| b.as_bool()) == Some(true) {
+                                                let _ = tx.send(Ok(
+                                                    serde_json::to_string(&v["__brexValue"])
+                                                        .unwrap_or_else(|_| "null".into()),
+                                                ));
+                                                return;
+                                            }
+                                            if let Some(err) = v.get("__brexError").and_then(|x| x.as_str()) {
                                                 let _ = tx.send(Err(err.to_string()));
                                                 return;
                                             }
@@ -1566,7 +1642,7 @@ impl LinuxGtkHost {
             }
         }
 
-        self.sync_aux_view(true, if modal_hides_tabs { None } else { peek });
+        self.sync_aux_view(true, peek);
         self.sync_aux_view(false, if modal_hides_tabs { None } else { side_panel });
     }
 
@@ -1630,6 +1706,16 @@ impl LinuxGtkHost {
                     }
                 }
                 (self.api.gtk_widget_show)(v.wv);
+                if is_peek {
+                    if let (Some(get_win), Some(raise_win)) =
+                        (self.api.gtk_widget_get_window, self.api.gdk_window_raise)
+                    {
+                        let gdk_w = get_win(v.wv);
+                        if !gdk_w.is_null() {
+                            raise_win(gdk_w);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1724,12 +1810,29 @@ impl LinuxGtkHost {
             return;
         };
 
+        unsafe extern "C" fn on_page_message(
+            _ucm: gpointer,
+            js_res: gpointer,
+            user_data: gpointer,
+        ) {
+            let ctx = &*(user_data as *const TabCallbackCtx);
+            let jsc_val = (ctx.api.webkit_javascript_result_get_js_value)(js_res);
+            if let Some(raw) = jsc_value_to_option_string(&ctx.api, jsc_val) {
+                ctx.app.handle_page_webview_message(&raw, ctx.tab_id);
+            }
+        }
+
         unsafe extern "C" fn on_decide_policy(
             wv_ptr: gpointer,
             decision: gpointer,
             decision_type: c_int,
             user_data: gpointer,
         ) -> gboolean {
+            if decision_type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION
+                && decision_type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION
+            {
+                return GFALSE;
+            }
             let ctx = &*(user_data as *const TabCallbackCtx);
             let nav_action = (ctx.api.webkit_navigation_policy_decision_get_navigation_action)(decision);
             if nav_action.is_null() {
@@ -1884,6 +1987,7 @@ impl LinuxGtkHost {
                 }
                 WEBKIT_LOAD_FINISHED => {
                     if let Ok(mut hm) = ctx.host.try_borrow_mut() {
+                        hm.last_redirect_guard.remove(&ctx.tab_id);
                         if let Some(tw) = hm.tabs.get_mut(&ctx.tab_id) {
                             tw.loaded_url = uri.clone();
                         }
@@ -1908,7 +2012,7 @@ impl LinuxGtkHost {
                     }
                     ctx.app.emit_layout_sync();
                     ctx.app.emit(HostCommand::SyncChromeUi);
-                    if !uri.is_empty() {
+                    if !ctx.is_private && !uri.is_empty() {
                         ctx.app.record_history_visit(&uri, &title);
                     }
 
@@ -1917,36 +2021,37 @@ impl LinuxGtkHost {
                         ctx.api.eval_js(wv_ptr, &post_js, None);
                     }
 
-                    // Populate favicon cache from `<link rel="icon">` / `/favicon.ico` if absent
-                    if let Ok(parsed) = url::Url::parse(&uri) {
-                        if let Some(host_str) = parsed.host_str().map(str::to_string) {
-                            let dark_mode = matches!(
-                                ctx.app.inner.read().unwrap().settings.look,
-                                AppearanceLook::Dark | AppearanceLook::System
-                            );
-                            if ctx.app.favicons.get_icon(&host_str, dark_mode).is_none() {
-                                let app_fav = Arc::clone(&ctx.app);
-                                ctx.api.eval_js(
-                                    wv_ptr,
-                                    "document.querySelector(\"link[rel~='icon'],link[rel='shortcut icon']\")?.href || (location.origin + '/favicon.ico')",
-                                    Some(Box::new(move |icon_url_opt| {
-                                        let Some(icon_url) = icon_url_opt.filter(|u| u.starts_with("http")) else {
-                                            return;
-                                        };
-                                        tokio::spawn(async move {
-                                            if let Ok(resp) = reqwest::get(&icon_url).await {
-                                                if resp.status().is_success() {
-                                                    if let Ok(bytes) = resp.bytes().await {
-                                                        if !bytes.is_empty() && bytes.len() <= 262_144 {
-                                                            app_fav.favicons.save_icon(&host_str, dark_mode, &bytes);
-                                                            app_fav.emit(HostCommand::SyncChromeUi);
+                    // Populate favicon cache from `<link rel="icon">` / `/favicon.ico` if absent (never persist private tabs)
+                    if !ctx.is_private {
+                        if let Ok(parsed) = url::Url::parse(&uri) {
+                            if let Some(host_str) = parsed.host_str().map(str::to_string) {
+                                let dark_mode = brex_win::system::is_look_dark(
+                                    ctx.app.inner.read().unwrap().settings.look,
+                                );
+                                if ctx.app.favicons.get_icon(&host_str, dark_mode).is_none() {
+                                    let app_fav = Arc::clone(&ctx.app);
+                                    ctx.api.eval_js(
+                                        wv_ptr,
+                                        "document.querySelector(\"link[rel~='icon'],link[rel='shortcut icon']\")?.href || (location.origin + '/favicon.ico')",
+                                        Some(Box::new(move |icon_url_opt| {
+                                            let Some(icon_url) = icon_url_opt.filter(|u| u.starts_with("http")) else {
+                                                return;
+                                            };
+                                            tokio::spawn(async move {
+                                                if let Ok(resp) = reqwest::get(&icon_url).await {
+                                                    if resp.status().is_success() {
+                                                        if let Ok(bytes) = resp.bytes().await {
+                                                            if !bytes.is_empty() && bytes.len() <= 262_144 {
+                                                                app_fav.favicons.save_icon(&host_str, dark_mode, &bytes);
+                                                                app_fav.emit(HostCommand::SyncChromeUi);
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            }
-                                        });
-                                    })),
-                                );
+                                            });
+                                        })),
+                                    );
+                                }
                             }
                         }
                     }
@@ -1962,29 +2067,36 @@ impl LinuxGtkHost {
                     {
                         let u_md = uri.clone();
                         let t_md = title.clone();
-                        let look_str = match look {
-                            AppearanceLook::Light => Some("light"),
-                            AppearanceLook::Dark | AppearanceLook::System => Some("dark"),
+                        let look_str = if brex_win::system::is_look_dark(look) {
+                            Some("dark")
+                        } else {
+                            Some("light")
                         };
                         let api_md = Arc::clone(&ctx.api);
+                        let host_weak_md = Rc::downgrade(&ctx.host);
+                        let md_tab_id = ctx.tab_id;
+                        (api_md.g_object_ref)(wv_ptr);
                         ctx.api.eval_js(
                             wv_ptr,
                             "document.body?.innerText || ''",
                             Some(Box::new(move |txt| {
-                                if let Some(raw_md) = txt {
-                                    let html = MarkdownRenderer::render_document(
-                                        &raw_md, &t_md, &u_md, look_str,
-                                    );
-                                    if let (Ok(ch), Ok(cu)) =
-                                        (CString::new(html), CString::new(u_md))
-                                    {
-                                        (api_md.webkit_web_view_load_html)(
-                                            wv_ptr,
-                                            ch.as_ptr(),
-                                            cu.as_ptr(),
+                                if is_tab_wv_alive(&host_weak_md, md_tab_id, wv_ptr) {
+                                    if let Some(raw_md) = txt {
+                                        let html = MarkdownRenderer::render_document(
+                                            &raw_md, &t_md, &u_md, look_str,
                                         );
+                                        if let (Ok(ch), Ok(cu)) =
+                                            (CString::new(html), CString::new(u_md))
+                                        {
+                                            (api_md.webkit_web_view_load_html)(
+                                                wv_ptr,
+                                                ch.as_ptr(),
+                                                cu.as_ptr(),
+                                            );
+                                        }
                                     }
                                 }
+                                (api_md.g_object_unref)(wv_ptr);
                             })),
                         );
                     }
@@ -2068,9 +2180,10 @@ impl LinuxGtkHost {
                 .inner
                 .read()
                 .unwrap()
-                .settings
+                .snapshot
                 .site_permissions
-                .get(&host)
+                .iter()
+                .find(|p| p.origin.eq_ignore_ascii_case(&host))
                 .and_then(|p| {
                     if p.camera != PermissionChoice::Ask {
                         Some(p.camera)
@@ -2121,6 +2234,20 @@ impl LinuxGtkHost {
         };
 
         unsafe {
+            let ucm = (self.api.webkit_web_view_get_user_content_manager)(wv);
+            if !ucm.is_null() {
+                let page_name = CString::new("brexPage").unwrap();
+                (self.api.webkit_user_content_manager_register_script_message_handler)(
+                    ucm,
+                    page_name.as_ptr(),
+                );
+                self.api.connect_signal_owned(
+                    ucm,
+                    "script-message-received::brexPage",
+                    on_page_message as *const c_void,
+                    make_ctx(),
+                );
+            }
             self.api.connect_signal_owned(
                 wv,
                 "decide-policy",

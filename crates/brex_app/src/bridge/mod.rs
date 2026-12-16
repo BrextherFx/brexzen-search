@@ -68,6 +68,7 @@ pub struct AppState {
     pub sleeping_since: RwLock<HashMap<Uuid, chrono::DateTime<Utc>>>,
     pub doc_sheets_cache: Mutex<HashMap<String, Vec<brex_core::documents::DocumentSheet>>>,
     pub(super) mcp_shutdown: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
+    pub mcp_sse_clients: Mutex<HashMap<String, mpsc::UnboundedSender<String>>>,
 }
 
 impl AppState {
@@ -209,6 +210,8 @@ impl AppState {
             import_preview_cache: None,
             revealed_credentials: HashMap::new(),
             mcp_listening_port: None,
+            cli_mcp_port: None,
+            mcp_generation: 0,
             mcp_error: None,
             mcp_request_count: 0,
             remote_debug_active_port: None,
@@ -249,7 +252,28 @@ impl AppState {
             sleeping_since: RwLock::new(HashMap::new()),
             doc_sheets_cache: Mutex::new(HashMap::new()),
             mcp_shutdown: Mutex::new(None),
+            mcp_sse_clients: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Parses `--mcp-port=<N>` and `--enable-mcp` CLI flags so GUI binaries respect explicit test/runtime overrides.
+    pub fn apply_cli_mcp_flags(&self, args: &[String]) {
+        let cli_port = args
+            .iter()
+            .find_map(|a| a.strip_prefix("--mcp-port="))
+            .and_then(|v| v.parse::<u16>().ok())
+            .filter(|&p| p >= 1024);
+        let cli_enable = args.iter().any(|a| a == "--enable-mcp");
+        if cli_port.is_none() && !cli_enable {
+            return;
+        }
+        let mut g = self.inner.write().unwrap();
+        if let Some(p) = cli_port {
+            g.cli_mcp_port = Some(p);
+        }
+        if cli_enable {
+            g.settings.mcp_server_enabled = true;
+        }
     }
 
     pub fn attach_host(
@@ -305,10 +329,7 @@ impl AppState {
             .cloned()
             .unwrap_or_else(|| g.snapshot.spaces[0].clone());
 
-        let is_dark = matches!(
-            g.settings.look,
-            brex_core::models::AppearanceLook::Dark | brex_core::models::AppearanceLook::System
-        );
+        let is_dark = brex_win::system::is_look_dark(g.settings.look);
         let (wash_start, wash_end, wash_opacity) = OkLabColor::resolve_adaptive_wash_level(
             &active_space.colour_hex,
             active_space.contrast_level,

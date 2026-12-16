@@ -340,6 +340,21 @@ pub fn parse_document(path: &Path) -> anyhow::Result<ParsedDocument> {
 
     if doc.category == DocumentCategory::Spreadsheet && !doc.sheets.is_empty() {
         crate::excel_eval::populate_missing_formula_values(&mut doc.sheets);
+        if matches!(ext.as_str(), "csv" | "tsv") {
+            for sh in &mut doc.sheets {
+                for (key, formula) in &sh.formulas {
+                    if let Some((rs, cs)) = key.split_once(',') {
+                        if let (Ok(r), Ok(c)) = (rs.parse::<usize>(), cs.parse::<usize>()) {
+                            if let Some(cell) = sh.rows.get_mut(r).and_then(|row| row.get_mut(c)) {
+                                if cell.trim().is_empty() {
+                                    *cell = formula.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     finalize_stats(&mut doc);
@@ -682,7 +697,17 @@ fn parse_delimited_sheet(bytes: &[u8], force_tab: bool, doc: &mut ParsedDocument
     for (r_idx, r) in rows.iter_mut().enumerate() {
         for (c_idx, cell) in r.iter_mut().enumerate() {
             let t = cell.trim();
-            if t.starts_with('=') && t.len() > 1 {
+            let looks_formula = t.starts_with('=')
+                && t.len() > 1
+                && !t.starts_with("==")
+                && (t[1..]
+                    .trim_start()
+                    .chars()
+                    .next()
+                    .map(|ch| ch.is_ascii_digit() || ch == '(' || ch == '-' || ch == '+')
+                    .unwrap_or(false)
+                    || t[1..].contains(['(', '+', '-', '*', '/', '=', '<', '>', '&', ':', '!']));
+            if looks_formula {
                 formulas.insert(format!("{r_idx},{c_idx}"), t.to_string());
                 cell.clear();
             }

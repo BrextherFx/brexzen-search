@@ -75,6 +75,7 @@ fn main() {
         .find_map(|a| a.strip_prefix("--smoke-data-dir="))
         .map(PathBuf::from);
     let app = AppState::initialize(smoke_data_dir);
+    app.apply_cli_mcp_flags(&args);
     let cli_debug_port = args
         .iter()
         .find_map(|a| {
@@ -189,12 +190,16 @@ fn main() {
                         let main_hwnd = hm.hwnd_main;
                         let mut deferred_sync = false;
                         let mut deferred_layout: Option<HostCommand> = None;
+                        let mut deferred_focus: Vec<HostCommand> = Vec::new();
                         if let Ok(mut rx) = rx_ev.try_borrow_mut() {
                             while let Ok(cmd) = rx.try_recv() {
                                 match cmd {
                                     HostCommand::SyncChromeUi => deferred_sync = true,
                                     cmd @ HostCommand::UpdateLayout { .. } => {
                                         deferred_layout = Some(cmd);
+                                    }
+                                    cmd @ HostCommand::FocusTab { .. } => {
+                                        deferred_focus.push(cmd);
                                     }
                                     HostCommand::WindowAction(WindowCmd::DragMove) => {
                                         post_action = Some((main_hwnd, PostWinAction::DragMove));
@@ -214,6 +219,9 @@ fn main() {
                         }
                         if let Some(layout_cmd) = deferred_layout {
                             hm.process_command(layout_cmd);
+                        }
+                        for focus_cmd in deferred_focus {
+                            hm.process_command(focus_cmd);
                         }
                         if deferred_sync {
                             hm.process_command(HostCommand::SyncChromeUi);
@@ -328,19 +336,21 @@ fn main() {
     }
 
     // Background Windows Integrations
-    let app_ipc = Arc::clone(&app);
-    let _single_pipe = SingleInstancePipe::start(Some(&lite_pipe), move |incoming| {
-        let mut opened = false;
-        for arg in incoming {
-            if arg.starts_with("--") || arg.trim().is_empty() {
-                continue;
+    let _single_pipe = (!bypass_single).then(|| {
+        let app_ipc = Arc::clone(&app);
+        SingleInstancePipe::start(Some(&lite_pipe), move |incoming| {
+            let mut opened = false;
+            for arg in incoming {
+                if arg.starts_with("--") || arg.trim().is_empty() {
+                    continue;
+                }
+                app_ipc.open_or_navigate_tab(&arg, true, false, false, None);
+                opened = true;
             }
-            app_ipc.open_or_navigate_tab(&arg, true, false, false, None);
-            opened = true;
-        }
-        if !opened {
-            app_ipc.emit(HostCommand::WindowAction(WindowCmd::ActivateMain));
-        }
+            if !opened {
+                app_ipc.emit(HostCommand::WindowAction(WindowCmd::ActivateMain));
+            }
+        })
     });
 
     let app_agent_count = Arc::clone(&app);

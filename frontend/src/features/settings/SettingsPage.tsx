@@ -50,6 +50,17 @@ const SECTIONS = [
   { id: 'about', label: 'About', icon: Info, keywords: 'version chromium cef engine rust build credits update' },
 ];
 
+function engineDisplayName(engine?: string): string {
+  switch (engine) {
+    case 'webview2':
+      return 'WebView2';
+    case 'webkitgtk':
+      return 'WebKitGTK';
+    default:
+      return 'Chromium CEF';
+  }
+}
+
 function SettingToggle({
   label,
   hint,
@@ -69,6 +80,9 @@ function SettingToggle({
       </div>
       <button
         type="button"
+        role="switch"
+        aria-checked={value}
+        aria-label={label}
         className={`switch-btn ${value ? 'is-on' : ''}`}
         onClick={() => postToHost({ type: 'update_settings', patch: { [settingKey]: !value } })}
       >
@@ -342,7 +356,7 @@ export function SettingsPage() {
                     <div className="setting-row">
                       <div>
                         <div style={{ fontWeight: 500 }}>
-                          Brexzen Search {snapshot.version} (Chromium CEF)
+                          Brexzen Search {snapshot.version} ({engineDisplayName(snapshot.mcpRuntime?.remoteDebugEngine)})
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                           Status: {snapshot.updateStatus}
@@ -1411,6 +1425,17 @@ export function SettingsPage() {
                           style={{ width: 92, textAlign: 'center' }}
                           value={mcpPortDraft || String(s.mcpPort ?? 9229)}
                           onChange={(e) => setMcpPortDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const n = Number(mcpPortDraft || s.mcpPort || 9229);
+                              if (n >= 1024 && n <= 65535) {
+                                postToHost({ type: 'update_settings', patch: { mcpPort: Math.round(n) } });
+                              }
+                              setMcpPortDraft('');
+                              (e.currentTarget as HTMLInputElement).blur();
+                            }
+                          }}
                           onBlur={() => {
                             const n = Number(mcpPortDraft || s.mcpPort || 9229);
                             if (Number.isFinite(n) && n >= 1024 && n <= 65535) {
@@ -1539,6 +1564,20 @@ export function SettingsPage() {
                           style={{ width: 92, textAlign: 'center' }}
                           value={debugPortDraft || String(s.remoteDebuggingPort ?? 9222)}
                           onChange={(e) => setDebugPortDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const n = Number(debugPortDraft || s.remoteDebuggingPort || 9222);
+                              if (n >= 1024 && n <= 65535) {
+                                postToHost({
+                                  type: 'update_settings',
+                                  patch: { remoteDebuggingPort: Math.round(n) },
+                                });
+                              }
+                              setDebugPortDraft('');
+                              (e.currentTarget as HTMLInputElement).blur();
+                            }
+                          }}
                           onBlur={() => {
                             const n = Number(debugPortDraft || s.remoteDebuggingPort || 9222);
                             if (Number.isFinite(n) && n >= 1024 && n <= 65535) {
@@ -1591,7 +1630,7 @@ export function SettingsPage() {
                     <div>
                       <div style={{ fontWeight: 600 }}>Brexzen Search {snapshot.version}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        Standalone Chromium CEF + Rust / Win32 + React Shell
+                        Standalone {engineDisplayName(snapshot.mcpRuntime?.remoteDebugEngine)} + Rust + React Shell
                       </div>
                     </div>
                     <button

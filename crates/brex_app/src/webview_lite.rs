@@ -44,7 +44,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{
     pwstr_from_str, string_from_pcwstr, take_pwstr, AcceleratorKeyPressedEventHandler,
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, BytesReceivedChangedEventHandler,
-    CapturePreviewCompletedHandler, CoreWebView2EnvironmentOptions,
+    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
+    CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
     FaviconChangedEventHandler, GetFaviconCompletedHandler,
@@ -441,9 +442,8 @@ impl WebViewHost {
                     .find(|(k, _)| k == "host")
                     .map(|(_, v)| v.into_owned())
                     .unwrap_or_default();
-                let dark = matches!(
+                let dark = brex_win::system::is_look_dark(
                     app.inner.read().unwrap().settings.look,
-                    AppearanceLook::Dark | AppearanceLook::System
                 );
                 if let Some(icon_bytes) = app.favicons.get_icon(&host, dark) {
                     (icon_bytes, "image/png")
@@ -537,6 +537,16 @@ impl WebViewHost {
                 let _ = tw.ctrl.SetIsVisible(false);
             }
         }
+        if let Some(ref ctrl) = self.peek_aux.ctrl {
+            unsafe {
+                let _ = ctrl.SetIsVisible(false);
+            }
+        }
+        if let Some(ref ctrl) = self.side_panel_aux.ctrl {
+            unsafe {
+                let _ = ctrl.SetIsVisible(false);
+            }
+        }
     }
 
     pub fn on_restored(&mut self, width: i32, height: i32, maximized: bool) {
@@ -595,6 +605,17 @@ impl WebViewHost {
             }
         }
         schedule_restore_settle(self.hwnd_main);
+        for aux in [&self.peek_aux, &self.side_panel_aux] {
+            if let (Some(ref ctrl), Some(rgn)) = (&aux.ctrl, aux.last_rgn) {
+                unsafe {
+                    let _ = ctrl.SetIsVisible(true);
+                    let _ = ctrl.NotifyParentWindowPositionChanged();
+                    if let Some(hwnd) = aux.hwnd {
+                        Self::apply_card_corner_rgn(hwnd, rgn.0, rgn.1, rgn.2);
+                    }
+                }
+            }
+        }
         force_redraw_tree(self.hwnd_main);
         self.app.emit_layout_sync();
         self.app.emit(HostCommand::SyncChromeUi);
@@ -720,19 +741,20 @@ impl WebViewHost {
     }
 
     fn apply_controller_background(ctrl: &ICoreWebView2Controller, look: AppearanceLook) {
-        let color = match look {
-            AppearanceLook::Light => COREWEBVIEW2_COLOR {
-                A: 255,
-                R: 255,
-                G: 255,
-                B: 255,
-            },
-            AppearanceLook::Dark | AppearanceLook::System => COREWEBVIEW2_COLOR {
+        let color = if brex_win::system::is_look_dark(look) {
+            COREWEBVIEW2_COLOR {
                 A: 255,
                 R: 24,
                 G: 27,
                 B: 35,
-            },
+            }
+        } else {
+            COREWEBVIEW2_COLOR {
+                A: 255,
+                R: 255,
+                G: 255,
+                B: 255,
+            }
         };
         if let Ok(c2) = ctrl.cast::<ICoreWebView2Controller2>() {
             unsafe {
@@ -1161,7 +1183,7 @@ impl WebViewHost {
             }
             HostCommand::AgentReadPage { tab_id, reply } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
-                    let js = "JSON.stringify({url:location.href,title:document.title,text:(window.__search?.extractPageContent?.(30000)??document.body?.innerText??'')});";
+                    let js = "JSON.stringify({url:location.href,title:document.title,text:((v)=>typeof v==='string'?v:(v?.text??''))(window.__search?.extractPageContent?.(30000)??document.body?.innerText??'')});";
                     let mut reply_opt = Some(reply);
                     let app_clone = Arc::clone(&self.app);
                     unsafe {
@@ -1211,18 +1233,13 @@ impl WebViewHost {
                 tab_id,
                 selector,
                 text,
-                timeout_ms,
                 reply,
+                ..
             } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     let s_json = serde_json::to_string(&selector).unwrap_or_else(|_| "null".into());
                     let t_json = serde_json::to_string(&text).unwrap_or_else(|_| "null".into());
-                    let js = format!(
-                        "(async()=>{{const deadline=Date.now()+{};while(Date.now()<deadline){{if(window.__search?.agentQueryMatch?.({},{}))return true;await new Promise(r=>setTimeout(r,120));}}return false;}})();",
-                        timeout_ms.clamp(200, 15000),
-                        s_json,
-                        t_json
-                    );
+                    let js = format!("Boolean(window.__search?.agentQueryMatch?.({s_json},{t_json}));");
                     let mut reply_opt = Some(reply);
                     unsafe {
                         let h = HSTRING::from(&js);
@@ -1290,14 +1307,53 @@ impl WebViewHost {
             } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     let mut reply_opt = Some(reply);
+                    let src_json = serde_json::to_string(&script).unwrap_or_else(|_| "\"\"".into());
+                    let expr = format!(
+                        "(async()=>{{try{{const __r=(0,eval)({src_json});const __v=await __r;let __j;try{{__j=__v===undefined?'null':JSON.stringify(__v);}}catch(_){{return JSON.stringify({{__brexEvalOk:false,__brexError:'Result is not JSON-serializable'}});}}return __j===undefined?'{{\"__brexEvalOk\":true,\"__brexValue\":null}}':JSON.stringify({{__brexEvalOk:true,__brexValue:JSON.parse(__j)}});}}catch(e){{return JSON.stringify({{__brexEvalOk:false,__brexError:String(e&&(e.stack||e.message)||e)}});}}}})()"
+                    );
+                    let cdp_params = serde_json::json!({
+                        "expression": expr,
+                        "awaitPromise": true,
+                        "returnByValue": true
+                    })
+                    .to_string();
                     unsafe {
-                        let h = HSTRING::from(&script);
-                        let _ = tw.wv.ExecuteScript(
-                            PCWSTR(h.as_ptr()),
-                            &ExecuteScriptCompletedHandler::create(Box::new(move |res, out| {
+                        let params_h = HSTRING::from(&cdp_params);
+                        let _ = tw.wv.CallDevToolsProtocolMethod(
+                            w!("Runtime.evaluate"),
+                            PCWSTR(params_h.as_ptr()),
+                            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |res, out| {
                                 if let Some(tx) = reply_opt.take() {
                                     if res.is_ok() {
-                                        let _ = tx.send(Ok(out));
+                                        if let Ok(cdp) = serde_json::from_str::<Value>(&out) {
+                                            if let Some(exc) = cdp.get("exceptionDetails") {
+                                                let msg = exc
+                                                    .get("exception")
+                                                    .and_then(|e| e.get("description").or_else(|| e.get("value")))
+                                                    .and_then(|s| s.as_str())
+                                                    .or_else(|| exc.get("text").and_then(|t| t.as_str()))
+                                                    .unwrap_or("WebView2 runtime exception");
+                                                let _ = tx.send(Err(msg.to_string()));
+                                                return Ok(());
+                                            }
+                                            if let Some(inner) = cdp
+                                                .get("result")
+                                                .and_then(|r| r.get("value"))
+                                                .and_then(|v| v.as_str())
+                                            {
+                                                if let Ok(v) = serde_json::from_str::<Value>(inner) {
+                                                    if v.get("__brexEvalOk").and_then(|b| b.as_bool()) == Some(true) {
+                                                        let val = v.get("__brexValue").cloned().unwrap_or(Value::Null);
+                                                        let _ = tx.send(Ok(serde_json::to_string(&val).unwrap_or_else(|_| "null".into())));
+                                                        return Ok(());
+                                                    }
+                                                    let err = v.get("__brexError").and_then(|e| e.as_str()).unwrap_or("Script evaluation error");
+                                                    let _ = tx.send(Err(err.to_string()));
+                                                    return Ok(());
+                                                }
+                                            }
+                                        }
+                                        let _ = tx.send(Err("Invalid WebView2 eval result.".into()));
                                     } else {
                                         let _ = tx.send(Err("WebView2 script execution failed.".into()));
                                     }
@@ -1390,7 +1446,7 @@ impl WebViewHost {
                         return;
                     }
                     let app_ai = Arc::clone(&self.app);
-                    let script = "(window.__search?.extractPageContent?.(16000)??document.body?.innerText?.slice(0,16000)??'')";
+                    let script = "((v)=>typeof v==='string'?v:(v?.text??''))(window.__search?.extractPageContent?.(16000)??document.body?.innerText?.slice(0,16000)??'')";
                     let h = HSTRING::from(script);
                     unsafe {
                         let _ = tw.wv.ExecuteScript(
@@ -1868,9 +1924,10 @@ impl WebViewHost {
                         let u_md = u.clone();
                         let t_md = title.clone();
                         let look = app_done.inner.read().unwrap().settings.look;
-                        let look_str = match look {
-                            AppearanceLook::Light => Some("light"),
-                            AppearanceLook::Dark | AppearanceLook::System => Some("dark"),
+                        let look_str = if brex_win::system::is_look_dark(look) {
+                            Some("dark")
+                        } else {
+                            Some("light")
                         };
                         let wv_md = wv_inner.clone();
                         let h_get = HSTRING::from("document.body?.innerText || ''");
@@ -1894,7 +1951,7 @@ impl WebViewHost {
                         let app_ai = Arc::clone(&app_done);
                         let u_ai = u.clone();
                         let t_ai = title.clone();
-                        let h_ext = HSTRING::from("window.__search?.extractPageContent?.(30000) ?? document.body?.innerText ?? ''");
+                        let h_ext = HSTRING::from("((v)=>typeof v==='string'?v:(v?.text??''))(window.__search?.extractPageContent?.(30000) ?? document.body?.innerText ?? '')");
                         let _ = wv_inner.ExecuteScript(
                             PCWSTR(h_ext.as_ptr()),
                             &ExecuteScriptCompletedHandler::create(Box::new(move |res, json_txt| {
@@ -1933,11 +1990,37 @@ impl WebViewHost {
                 &mut tok,
             );
 
-            // WebMessageReceived from injected helpers ONLY (isolated from privileged chrome commands)
+            // WebMessageReceived from injected helpers ONLY: validate frame source origin matches top-level page host
             let app_wmsg = Arc::clone(&app);
             let _ = wv.add_WebMessageReceived(
-                &WebMessageReceivedEventHandler::create(Box::new(move |_, args_opt| {
+                &WebMessageReceivedEventHandler::create(Box::new(move |sender_opt, args_opt| {
                     let Some(args) = args_opt else { return Ok(()); };
+                    let mut frame_raw = PWSTR::null();
+                    let frame_src = args
+                        .Source(&mut frame_raw)
+                        .ok()
+                        .map(|_| take_pwstr(frame_raw))
+                        .unwrap_or_default();
+                    let top_src = sender_opt
+                        .as_ref()
+                        .and_then(|s| {
+                            let mut tr = PWSTR::null();
+                            s.Source(&mut tr).ok().map(|_| take_pwstr(tr))
+                        })
+                        .unwrap_or_default();
+                    let frame_host = url::Url::parse(&frame_src)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_string));
+                    let top_host = url::Url::parse(&top_src)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_string));
+                    let origin_ok = match (&frame_host, &top_host) {
+                        (Some(fh), Some(th)) => fh.eq_ignore_ascii_case(th),
+                        _ => !frame_src.trim().is_empty() && frame_src.eq_ignore_ascii_case(&top_src),
+                    };
+                    if !origin_ok {
+                        return Ok(());
+                    }
                     let mut raw = PWSTR::null();
                     if args.TryGetWebMessageAsString(&mut raw).is_ok() {
                         let s = take_pwstr(raw);
@@ -2256,9 +2339,8 @@ impl WebViewHost {
                                     if res.is_ok() {
                                         if let Some(stream) = stream_opt {
                                             if let Some(bytes) = Self::read_istream_bytes(&stream) {
-                                                let dark = matches!(
+                                                let dark = brex_win::system::is_look_dark(
                                                     app_save.inner.read().unwrap().settings.look,
-                                                    AppearanceLook::Dark | AppearanceLook::System
                                                 );
                                                 app_save.favicons.save_icon(&host, dark, &bytes);
                                                 app_save.emit(HostCommand::SyncChromeUi);
@@ -2530,7 +2612,6 @@ impl WebViewHost {
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
             move |res, ctrl_opt| {
                 let mut h = host_rc.borrow_mut();
-                let child_hwnd = h.find_untracked_child_hwnd();
                 let a = if is_peek { &mut h.peek_aux } else { &mut h.side_panel_aux };
                 a.creating = false;
                 if res.is_ok() {
@@ -2544,6 +2625,8 @@ impl WebViewHost {
                                 right: rect.x + w_px,
                                 bottom: rect.y + h_px,
                             });
+                            let child_hwnd = h.find_untracked_child_hwnd();
+                            let a = if is_peek { &mut h.peek_aux } else { &mut h.side_panel_aux };
                             if let Some(ch_hwnd) = child_hwnd {
                                 Self::apply_card_corner_rgn(ch_hwnd, w_px, h_px, aux_radius);
                                 a.hwnd = Some(ch_hwnd);

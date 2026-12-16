@@ -1787,7 +1787,7 @@ html[data-look='light'] .setup-footer {
   position: sticky;
   top: 0;
   z-index: 3;
-  background: var(--surface-elevated);
+  background: color-mix(in srgb, var(--doc-surface) 94%, var(--doc-bg));
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -1819,7 +1819,7 @@ html[data-look='light'] .setup-footer {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11px;
   color: var(--doc-muted);
-  background: var(--surface-elevated);
+  background: color-mix(in srgb, var(--doc-surface) 94%, var(--doc-bg));
 }
 
 .doc-sheet-table td.is-selected {

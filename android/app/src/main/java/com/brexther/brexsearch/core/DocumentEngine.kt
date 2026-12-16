@@ -77,6 +77,7 @@ data class ParsedLocalDocument(
 object DocumentEngine {
     private const val MAX_FILE_BYTES = 40 * 1024 * 1024
     private const val MAX_ENTRY_BYTES = 12 * 1024 * 1024
+    private const val MAX_TOTAL_ZIP_BYTES = 48L * 1024 * 1024
     private const val MAX_SHEET_ROWS = 2500
     private const val MAX_SHEET_COLS = 80
     private const val MAX_RAW_CHARS = 90_000
@@ -118,9 +119,14 @@ object DocumentEngine {
             val bytes = readUriBytesCapped(context, uri)
             val ext = inferExtension(resolvedName, mime, bytes)
             if (ext == "pdf") {
+                val hasPdfHeader = bytes.size >= 5 && String(bytes, 0, 5, StandardCharsets.US_ASCII) == "%PDF-"
                 val cachedFile = stagePdfCacheFile(context, uri, bytes)
-                val pages = inspectPdfPageCountFile(cachedFile).coerceAtLeast(1)
+                val renderedPages = inspectPdfPageCountFileOrNull(cachedFile)
                 val extracted = extractPdfText(bytes)
+                val isCorrupt = !hasPdfHeader && renderedPages == null && extracted.isBlank()
+                if (isCorrupt) error("PDF appears corrupt or unsupported")
+                val fallbackPages = "\\/Type\\s*\\/Page\\b".toRegex()
+                    .findAll(String(bytes, StandardCharsets.ISO_8859_1)).count().coerceAtLeast(1)
                 return@runCatching ParsedLocalDocument(
                     uri = cachedFile.toURI().toString(),
                     fileName = resolvedName,
@@ -129,9 +135,12 @@ object DocumentEngine {
                     formatLabel = "PDF Document",
                     title = resolvedName.substringBeforeLast('.').ifBlank { resolvedName },
                     sizeBytes = bytes.size.toLong(),
-                    pageCount = pages,
+                    pageCount = (renderedPages ?: fallbackPages).coerceAtLeast(1),
                     rawText = extracted.take(MAX_RAW_CHARS),
-                    isPdfVisual = true,
+                    isPdfVisual = renderedPages != null,
+                    warning = if (renderedPages == null) {
+                        "PDF renderer could not open pages directly (encrypted or malformed); displaying extracted text."
+                    } else null,
                 )
             }
             parseBytes(resolvedName, bytes, uriString = uri.toString(), mime = mime)
@@ -261,8 +270,10 @@ object DocumentEngine {
                 }
             },
             onText = { txt ->
-                if (inText) {
-                    if (inCell) cellText.append(txt) else if (inParagraph) pText.append(txt)
+                if (inText && inParagraph) {
+                    pText.append(txt)
+                } else if (inText && inCell) {
+                    cellText.append(txt)
                 }
             },
             onEnd = { name ->
@@ -270,9 +281,13 @@ object DocumentEngine {
                     "t", "delText", "instrText" -> inText = false
                     "p" -> {
                         val line = pText.toString().trim()
+                        inParagraph = false
                         if (inCell) {
-                            if (line.isNotEmpty() && cellText.isNotEmpty() && !cellText.endsWith("\n")) {
-                                cellText.append(' ')
+                            if (line.isNotEmpty()) {
+                                if (cellText.isNotEmpty() && !cellText.endsWith("\n") && !cellText.endsWith(" ")) {
+                                    cellText.append(' ')
+                                }
+                                cellText.append(line)
                             }
                         } else if (line.isNotEmpty()) {
                             val st = pStyle.lowercase(Locale.ROOT)
@@ -355,7 +370,7 @@ object DocumentEngine {
         val raw = StringBuilder()
 
         for ((sheetName, relPath) in orderedSheets) {
-            val normPath = if (relPath.startsWith("xl/")) relPath else "xl/${relPath.removePrefix("/")}"
+            val normPath = normalizeZipRelativePath("xl", relPath)
             val xml = entries[normPath] ?: entries[relPath] ?: continue
             val (rows, formulas) = parseWorksheetXml(xml, sharedStrings)
             val cols = maxOf(
@@ -405,24 +420,47 @@ object DocumentEngine {
         val out = mutableListOf<String>()
         var inSi = false
         var inT = false
+        var inRPh = false
         val sb = StringBuilder()
         parseXmlSax(
             bytes = bytes,
             onStart = { name, _ ->
                 when (name) {
-                    "si" -> { inSi = true; sb.clear() }
-                    "t" -> if (inSi) inT = true
+                    "si" -> { inSi = true; inRPh = false; sb.clear() }
+                    "rPh" -> if (inSi) inRPh = true
+                    "t" -> if (inSi && !inRPh) inT = true
                 }
             },
-            onText = { if (inSi && inT) sb.append(it) },
+            onText = { if (inSi && inT && !inRPh) sb.append(it) },
             onEnd = { name ->
                 when (name) {
                     "t" -> inT = false
-                    "si" -> { out += sb.toString(); inSi = false; inT = false }
+                    "rPh" -> inRPh = false
+                    "si" -> { out += sb.toString(); inSi = false; inT = false; inRPh = false }
                 }
             },
         )
         return out
+    }
+
+    private fun normalizeZipRelativePath(baseDir: String, rawTarget: String): String {
+        val clean = rawTarget.trim().replace('\\', '/')
+        val combined = if (clean.startsWith("/")) {
+            clean.removePrefix("/")
+        } else if (baseDir.isBlank()) {
+            clean
+        } else {
+            "${baseDir.trimEnd('/')}/$clean"
+        }
+        val stack = ArrayDeque<String>()
+        for (seg in combined.split('/')) {
+            when (seg) {
+                "", "." -> Unit
+                ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                else -> stack.addLast(seg)
+            }
+        }
+        return stack.joinToString("/")
     }
 
     private fun parseWorkbookRels(bytes: ByteArray): Map<String, String> {
@@ -767,7 +805,7 @@ object DocumentEngine {
                     "table-row" -> if (inTable) row = mutableListOf()
                     "table-cell" -> if (inTable) {
                         inCell = true
-                        cellRepeat = attrs.attr("number-columns-repeated")?.toIntOrNull()?.coerceIn(1, 32) ?: 1
+                        cellRepeat = attrs.attr("number-columns-repeated")?.toIntOrNull()?.coerceIn(1, MAX_SHEET_COLS) ?: 1
                         cellSb.clear()
                     }
                     "line-break", "br" -> if (inCell) cellSb.append('\n')
@@ -779,9 +817,13 @@ object DocumentEngine {
                 when (name) {
                     "table-cell" -> if (inCell) {
                         val text = cellSb.toString().trim()
-                        if (text.isNotEmpty() || row.size < 40) {
-                            repeat(cellRepeat) { if (row.size < MAX_SHEET_COLS) row += text }
+                        val remainingCols = (MAX_SHEET_COLS - row.size).coerceAtLeast(0)
+                        val reps = if (text.isNotEmpty()) {
+                            cellRepeat.coerceAtMost(remainingCols)
+                        } else {
+                            cellRepeat.coerceAtMost(minOf(16, remainingCols))
                         }
+                        repeat(reps) { row += text }
                         inCell = false
                     }
                     "table-row" -> if (inTable) {
@@ -846,12 +888,47 @@ object DocumentEngine {
         )
     }
 
+    private fun resolveEpubSpineOrder(entries: Map<String, ByteArray>): List<String> {
+        val opfEntry = entries.entries.firstOrNull { it.key.endsWith(".opf", ignoreCase = true) }
+        val allHtml = entries.keys.filter { !it.endsWith(".opf", ignoreCase = true) }
+        if (opfEntry == null) return allHtml.sorted()
+
+        val opfDir = opfEntry.key.substringBeforeLast('/', "")
+        val manifest = mutableMapOf<String, String>()
+        val spineIds = mutableListOf<String>()
+        parseXmlSax(
+            bytes = opfEntry.value,
+            onStart = { name, attrs ->
+                when (name) {
+                    "item" -> {
+                        val id = attrs.attr("id")
+                        val href = attrs.attr("href")
+                        if (!id.isNullOrBlank() && !href.isNullOrBlank()) {
+                            manifest[id] = normalizeZipRelativePath(opfDir, href.substringBefore('#'))
+                        }
+                    }
+                    "itemref" -> {
+                        val idref = attrs.attr("idref")
+                        if (!idref.isNullOrBlank()) spineIds += idref
+                    }
+                }
+            },
+        )
+        val ordered = LinkedHashSet<String>()
+        spineIds.forEach { id ->
+            val target = manifest[id]
+            if (target != null && entries.containsKey(target)) ordered += target
+        }
+        allHtml.sorted().forEach { ordered += it }
+        return ordered.toList()
+    }
+
     private fun parseEpub(uri: String, fileName: String, title: String, size: Long, bytes: ByteArray): ParsedLocalDocument {
         val entries = readZipEntries(bytes) { name ->
             val low = name.lowercase(Locale.ROOT)
             low.endsWith(".html") || low.endsWith(".xhtml") || low.endsWith(".htm") || low.endsWith(".opf")
         }
-        val htmlKeys = entries.keys.filter { !it.endsWith(".opf", ignoreCase = true) }.sorted()
+        val htmlKeys = resolveEpubSpineOrder(entries)
         val blocks = mutableListOf<DocBlock>()
         val raw = StringBuilder()
         for (k in htmlKeys) {
@@ -1052,7 +1129,21 @@ object DocumentEngine {
             }
         }
 
-        extractOperators(latin)
+        // Extract literal operators outside binary `stream...endstream` blocks first, then inflate FlateDecode streams.
+        var scanPos = 0
+        while (scanPos < latin.length) {
+            val sIdx = latin.indexOf("stream", scanPos)
+            if (sIdx < 0) {
+                extractOperators(latin.substring(scanPos))
+                break
+            }
+            if (sIdx > scanPos) {
+                extractOperators(latin.substring(scanPos, sIdx))
+            }
+            val eIdx = latin.indexOf("endstream", sIdx + 6)
+            if (eIdx < 0) break
+            scanPos = eIdx + 9
+        }
         var pos = 0
         while (pos < bytes.size) {
             val sIdx = latin.indexOf("stream", pos)
@@ -1113,19 +1204,21 @@ object DocumentEngine {
 
     private fun readZipEntries(bytes: ByteArray, wanted: (String) -> Boolean): Map<String, ByteArray> {
         val out = mutableMapOf<String, ByteArray>()
+        var grandTotal = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var entry = zis.nextEntry
             val buf = ByteArray(8192)
-            while (entry != null) {
+            while (entry != null && grandTotal < MAX_TOTAL_ZIP_BYTES) {
                 val name = entry.name
                 if (!entry.isDirectory && wanted(name)) {
                     val baos = ByteArrayOutputStream()
                     var total = 0
-                    while (total < MAX_ENTRY_BYTES) {
+                    while (total < MAX_ENTRY_BYTES && grandTotal < MAX_TOTAL_ZIP_BYTES) {
                         val n = zis.read(buf)
                         if (n <= 0) break
                         baos.write(buf, 0, n)
                         total += n
+                        grandTotal += n
                     }
                     out[name] = baos.toByteArray()
                 }
@@ -1258,11 +1351,11 @@ object DocumentEngine {
         return file
     }
 
-    private fun inspectPdfPageCountFile(file: File): Int = runCatching {
+    private fun inspectPdfPageCountFileOrNull(file: File): Int? = runCatching {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { it.pageCount }
         }
-    }.getOrDefault(1)
+    }.getOrNull()
 
     private fun uriToLocalFile(context: Context, uriString: String): File? {
         val u = Uri.parse(uriString)

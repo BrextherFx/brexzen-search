@@ -9,7 +9,6 @@ use brex_chromium::{
     pump_cef_work, ChromiumHost, SecurityPolicySnapshot, SharedAssetRegistry, ShellAsset,
     ShellAssetProvider, BREX_SHELL_ORIGIN,
 };
-use brex_core::models::AppearanceLook;
 use brex_core::security::PromptInjectionDetector;
 use brex_ipc::{EngineCommand, EngineEvent, PaneLayoutSpec, RectBounds};
 use brex_win::ipc::AgentPageSnapshot;
@@ -48,9 +47,8 @@ impl ShellAssetProvider for BrexShellAssetProvider {
                     .find(|(k, _)| k == "host")
                     .map(|(_, v)| v.into_owned())
                     .unwrap_or_default();
-                let dark = matches!(
+                let dark = brex_win::system::is_look_dark(
                     self.app.inner.read().unwrap().settings.look,
-                    AppearanceLook::Dark | AppearanceLook::System
                 );
                 if let Some(bytes) = self.app.favicons.get_icon(&host, dark) {
                     Some(ShellAsset::ok(bytes, "image/png"))
@@ -540,7 +538,7 @@ impl CefBrowserBridge {
                 self.cef_host.execute_command(EngineCommand::EvaluateScript {
                     tab_id,
                     request_id: req_id,
-                    script: "({url:location.href,title:document.title,text:(window.__search?.extractPageContent?.(30000)??document.body?.innerText??'')})".to_string(),
+                    script: "({url:location.href,title:document.title,text:((v)=>typeof v==='string'?v:(v?.text??''))(window.__search?.extractPageContent?.(30000)??document.body?.innerText??'')})".to_string(),
                 });
             }
             HostCommand::AgentWaitFor {
@@ -559,7 +557,7 @@ impl CefBrowserBridge {
                     tab_id,
                     request_id: req_id,
                     script: format!(
-                        "Boolean(window.__search?.agentQueryMatch?.({sel_js},{txt_js})??true)"
+                        "Boolean(window.__search?.agentQueryMatch?.({sel_js},{txt_js}))"
                     ),
                 });
             }
@@ -592,10 +590,14 @@ impl CefBrowserBridge {
                 let req_id = self.next_eval_id.fetch_add(1, Ordering::SeqCst);
                 self.pending_evals
                     .insert(req_id, PendingEvalKind::AgentEval(reply));
+                let src_json = serde_json::to_string(&script).unwrap_or_else(|_| "\"\"".into());
+                let wrapped = format!(
+                    "(()=>{{try{{const __r=(0,eval)({src_json});return Promise.resolve(__r).then((v)=>({{__brexEvalOk:true,__brexValue:v===undefined?null:v}}),(e)=>({{__brexEvalOk:false,__brexError:String(e&&(e.stack||e.message)||e)}}));}}catch(e){{return {{__brexEvalOk:false,__brexError:String(e&&(e.stack||e.message)||e)}};}}}})()"
+                );
                 self.cef_host.execute_command(EngineCommand::EvaluateScript {
                     tab_id,
                     request_id: req_id,
-                    script,
+                    script: wrapped,
                 });
             }
             HostCommand::ApplyDuskAllTabs => {
@@ -682,7 +684,7 @@ impl CefBrowserBridge {
                     self.cef_host.execute_command(EngineCommand::EvaluateScript {
                         tab_id,
                         request_id: req_id,
-                        script: "(window.__search?.extractPageContent?.(16000)??document.body?.innerText?.slice(0,16000)??'')".to_string(),
+                        script: "((v)=>typeof v==='string'?v:(v?.text??''))(window.__search?.extractPageContent?.(16000)??document.body?.innerText?.slice(0,16000)??'')".to_string(),
                     });
                 }
             }
@@ -831,7 +833,7 @@ impl CefBrowserBridge {
                     self.cef_host.execute_command(EngineCommand::EvaluateScript {
                         tab_id,
                         request_id: req_id,
-                        script: "(window.__search?.extractPageContent?.(16000)??document.body?.innerText?.slice(0,16000)??'')".to_string(),
+                        script: "((v)=>typeof v==='string'?v:(v?.text??''))(window.__search?.extractPageContent?.(16000)??document.body?.innerText?.slice(0,16000)??'')".to_string(),
                     });
                 }
                 self.app.emit_layout_sync();
@@ -942,9 +944,11 @@ impl CefBrowserBridge {
                 let Some(kind) = self.pending_evals.remove(&request_id) else {
                     return;
                 };
-                let val = result_json
+                let raw_parsed = result_json
                     .as_deref()
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                let val = raw_parsed
+                    .as_ref()
                     .and_then(|v| v.get("result").and_then(|r| r.get("value")).cloned());
                 match kind {
                     PendingEvalKind::AiSnapshot => {
@@ -1028,14 +1032,28 @@ impl CefBrowserBridge {
                         let _ = tx.send((ok, msg));
                     }
                     PendingEvalKind::AgentEval(tx) => {
-                        match val {
-                            Some(v) => {
-                                let serialized = serde_json::to_string(&v).unwrap_or_else(|_| "null".into());
+                        if raw_parsed.as_ref().and_then(|v| v.get("__brexMissingBrowser")).and_then(|b| b.as_bool()) == Some(true) {
+                            let _ = tx.send(Err("Target tab browser is not loaded yet.".to_string()));
+                        } else if let Some(exc) = raw_parsed
+                            .as_ref()
+                            .and_then(|v| v.get("exceptionDetails"))
+                            .and_then(|d| d.get("text"))
+                            .and_then(|t| t.as_str())
+                        {
+                            let _ = tx.send(Err(exc.to_string()));
+                        } else if let Some(obj) = val.as_ref().and_then(|v| v.as_object()) {
+                            if obj.get("__brexEvalOk").and_then(|b| b.as_bool()) == Some(true) {
+                                let inner = obj.get("__brexValue").cloned().unwrap_or(Value::Null);
+                                let serialized = serde_json::to_string(&inner).unwrap_or_else(|_| "null".into());
+                                let _ = tx.send(Ok(serialized));
+                            } else if let Some(err_s) = obj.get("__brexError").and_then(|e| e.as_str()) {
+                                let _ = tx.send(Err(err_s.to_string()));
+                            } else {
+                                let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "null".into());
                                 let _ = tx.send(Ok(serialized));
                             }
-                            None => {
-                                let _ = tx.send(Ok("null".to_string()));
-                            }
+                        } else {
+                            let _ = tx.send(Err("CEF script evaluation failed.".to_string()));
                         }
                     }
                 }

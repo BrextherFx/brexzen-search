@@ -335,7 +335,7 @@ pub fn create_popup_window(
     std::mem::forget(ud);
     apply_window_icons(hwnd, big_icon, small_icon);
 
-    apply_dwm_appearance(hwnd, AppearanceLook::Dark, true, GlassStyle::Frosted);
+    apply_dwm_appearance(hwnd, AppearanceLook::System, true, GlassStyle::Frosted);
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
@@ -349,10 +349,7 @@ pub fn apply_dwm_appearance(
     _glass_enabled: bool,
     _glass_style: GlassStyle,
 ) {
-    let dark: i32 = match look {
-        AppearanceLook::Light => 0,
-        AppearanceLook::Dark | AppearanceLook::System => 1,
-    };
+    let dark: i32 = i32::from(brex_win::system::is_look_dark(look));
     let cache = DWM_DARK_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     {
         let mut map = cache.lock().unwrap();

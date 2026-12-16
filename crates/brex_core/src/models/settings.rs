@@ -463,7 +463,7 @@ impl Default for AppSettings {
             opt_in_email_status: None,
             mcp_server_enabled: false,
             mcp_port: 9229,
-            mcp_require_auth: false,
+            mcp_require_auth: true,
             mcp_auth_token: String::new(),
             remote_debugging_enabled: false,
             remote_debugging_port: 9222,

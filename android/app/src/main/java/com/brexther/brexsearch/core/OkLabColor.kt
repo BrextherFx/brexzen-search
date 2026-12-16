@@ -124,12 +124,23 @@ object OkLabColor {
     }
 
     /**
+     * Clamps perceptual OkLab lightness of a Space accent color so primary UI ink/controls
+     * maintain accessible contrast on light paper (#FAFAFA/#FFF) and dark zinc (#09090B) surfaces.
+     */
+    fun accessibleUiAccent(spaceHex: String, darkTheme: Boolean): Triple<Int, Int, Int> {
+        val (ar, ag, ab) = parseHex(spaceHex)
+        val lab = fromSrgb(ar, ag, ab)
+        val targetL = if (darkTheme) lab.l.coerceIn(0.62, 0.84) else lab.l.coerceIn(0.28, 0.48)
+        return toSrgb(lab.copy(l = targetL))
+    }
+
+    /**
      * Resolves Space adaptive wash based on 0..11 rotary dial strength & dark/light look.
      */
     fun resolveAdaptiveWash(spaceHex: String, strength0To11: Int, darkTheme: Boolean): AdaptiveWash {
         val s = strength0To11.coerceIn(0, 11) / 11.0
-        val (ar, ag, ab) = parseHex(spaceHex)
-        val accentArgb = toArgb(ar, ag, ab)
+        val (cr, cg, cb) = accessibleUiAccent(spaceHex, darkTheme)
+        val accentArgb = toArgb(cr, cg, cb)
 
         if (darkTheme) {
             val mixTop = 0.86 - (s * 0.28) // higher strength = richer color wash
@@ -156,6 +167,14 @@ object OkLabColor {
             onWashArgb = toArgb(20, 24, 34),
             secondaryOnWashArgb = toArgb(55, 65, 81, 200),
         )
+    }
+
+    fun isBrightArgb(argb: Int): Boolean {
+        val r = (argb shr 16) and 0xFF
+        val g = (argb shr 8) and 0xFF
+        val b = argb and 0xFF
+        val lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        return lum > 0.62
     }
 
     fun isBrightHex(hex: String): Boolean {

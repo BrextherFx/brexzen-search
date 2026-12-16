@@ -280,7 +280,7 @@ export function Sidebar() {
                       if (e.button === 1) {
                         e.preventDefault();
                         e.stopPropagation();
-                        postToHost({ type: isAwake ? 'unload_pinned_tab' : 'close_tab', tabId: t.id });
+                        postToHost({ type: 'unload_pinned_tab', tabId: t.id });
                       }
                     }}
                     onContextMenu={(e) => {
@@ -533,7 +533,7 @@ export function Sidebar() {
         {snapshot.suggestedLinkRule && (
           <div className="sugg-rule-bar">
             <span>
-              Always open <b>{snapshot.suggestedLinkRule.host}</b> in{' '}
+              Always open <b>{snapshot.suggestedLinkRule.site ?? snapshot.suggestedLinkRule.host}</b> in{' '}
               <b>{snapshot.suggestedLinkRule.spaceName}</b>?
             </span>
             <div style={{ display: 'flex', gap: 4 }}>
@@ -728,7 +728,7 @@ export function Sidebar() {
                           title="Close Split Pane"
                           onClick={(e) => {
                             e.stopPropagation();
-                            postToHost({ type: 'close_tab', tabId: pt.id });
+                            postToHost({ type: 'close_split_pane', tabId: pt.id });
                           }}
                         >
                           <X size={11} />

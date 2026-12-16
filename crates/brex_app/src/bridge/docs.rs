@@ -33,29 +33,33 @@ impl AppState {
         tab_id
     }
 
-    /// Shows the native file picker with filters for PDFs, Office suites, ebooks, web, and code files.
+    /// Shows the native file picker asynchronously with filters for PDFs, Office suites, ebooks, web, and code files.
     pub fn pick_and_open_document(self: &Arc<Self>) {
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("Open Document or File in Brexzen")
-            .add_filter(
-                "All Supported Documents",
-                &[
-                    "pdf", "doc", "docx", "docm", "odt", "rtf", "xls", "xlsx", "xlsm", "xlsb",
-                    "ods", "csv", "tsv", "ppt", "pptx", "pptm", "odp", "epub", "md", "markdown",
-                    "txt", "log", "json", "xml", "yaml", "yml", "html", "htm", "svg", "png",
-                    "jpg", "jpeg", "webp", "rs", "py", "ts", "tsx", "js", "jsx", "kt", "java",
-                ],
-            )
-            .add_filter("PDF & eBooks", &["pdf", "epub"])
-            .add_filter("Word & Text Documents", &["doc", "docx", "docm", "odt", "rtf", "txt", "md", "markdown"])
-            .add_filter("Excel & Spreadsheets", &["xls", "xlsx", "xlsm", "xlsb", "ods", "csv", "tsv"])
-            .add_filter("PowerPoint & Presentations", &["ppt", "pptx", "pptm", "odp"])
-            .add_filter("Web, Code & Data", &["html", "htm", "svg", "json", "xml", "yaml", "yml", "toml", "sql", "csv", "log"])
-            .add_filter("All Files", &["*"])
-            .pick_file()
-        {
-            self.open_local_path(&path, true);
-        }
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Some(handle) = rfd::AsyncFileDialog::new()
+                .set_title("Open Document or File in Brexzen")
+                .add_filter(
+                    "All Supported Documents",
+                    &[
+                        "pdf", "doc", "docx", "docm", "odt", "rtf", "xls", "xlsx", "xlsm", "xlsb",
+                        "ods", "csv", "tsv", "ppt", "pptx", "pptm", "odp", "epub", "md", "markdown",
+                        "txt", "log", "json", "xml", "yaml", "yml", "html", "htm", "svg", "png",
+                        "jpg", "jpeg", "webp", "rs", "py", "ts", "tsx", "js", "jsx", "kt", "java",
+                    ],
+                )
+                .add_filter("PDF & eBooks", &["pdf", "epub"])
+                .add_filter("Word & Text Documents", &["doc", "docx", "docm", "odt", "rtf", "txt", "md", "markdown"])
+                .add_filter("Excel & Spreadsheets", &["xls", "xlsx", "xlsm", "xlsb", "ods", "csv", "tsv"])
+                .add_filter("PowerPoint & Presentations", &["ppt", "pptx", "pptm", "odp"])
+                .add_filter("Web, Code & Data", &["html", "htm", "svg", "json", "xml", "yaml", "yml", "toml", "sql", "csv", "log"])
+                .add_filter("All Files", &["*"])
+                .pick_file()
+                .await
+            {
+                this.open_local_path(handle.path(), true);
+            }
+        });
     }
 
     /// Parses a document on a blocking worker thread and pushes `document_loaded` / `document_error`
@@ -99,13 +103,7 @@ impl AppState {
                         }
                     }
                     if !doc.sheets.is_empty() {
-                        let mut cache = this.doc_sheets_cache.lock().unwrap();
-                        if cache.len() >= 16 {
-                            if let Some(oldest) = cache.keys().next().cloned() {
-                                cache.remove(&oldest);
-                            }
-                        }
-                        cache.insert(trimmed.clone(), doc.sheets.clone());
+                        this.cache_doc_sheets(&trimmed, doc.sheets.clone());
                     }
                     this.emit(HostCommand::SyncChromeUi);
                     this.emit(HostCommand::PushChromeJson(json!({
@@ -138,53 +136,34 @@ impl AppState {
         });
     }
 
-    /// Evaluates a user-entered Excel formula against the cached sheets of an open workbook
-    /// (parsing on demand if not yet cached) and pushes `excel_eval_result` to Chrome UI.
-    pub fn eval_excel_formula(
+    fn cache_doc_sheets(&self, key: &str, sheets: Vec<brex_core::documents::DocumentSheet>) {
+        if sheets.is_empty() {
+            return;
+        }
+        let mut cache = self.doc_sheets_cache.lock().unwrap();
+        if cache.len() >= 16 && !cache.contains_key(key) {
+            if let Some(oldest) = cache.keys().next().cloned() {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(key.to_string(), sheets);
+    }
+
+    fn emit_excel_eval_result(
         &self,
-        path_str: &str,
+        path: &str,
         sheet_idx: usize,
         row: usize,
         col: usize,
         formula: &str,
         req_id: Option<&str>,
+        eval_res: Result<String, String>,
     ) {
-        let trimmed = path_str.trim();
-        let cached = self.doc_sheets_cache.lock().unwrap().get(trimmed).cloned();
-        let sheets = match cached {
-            Some(s) => s,
-            None => match parse_document(Path::new(trimmed)) {
-                Ok(doc) if !doc.sheets.is_empty() => {
-                    self.doc_sheets_cache
-                        .lock()
-                        .unwrap()
-                        .insert(trimmed.to_string(), doc.sheets.clone());
-                    doc.sheets
-                }
-                Ok(_) => Vec::new(),
-                Err(e) => {
-                    self.emit(HostCommand::PushChromeJson(json!({
-                        "type": "excel_eval_result",
-                        "path": trimmed,
-                        "sheetIndex": sheet_idx,
-                        "row": row,
-                        "col": col,
-                        "formula": formula,
-                        "reqId": req_id,
-                        "ok": false,
-                        "error": e.to_string(),
-                    })));
-                    return;
-                }
-            },
-        };
-        let eval_res =
-            brex_core::excel_eval::evaluate_formula(formula, &sheets, sheet_idx, row, col);
         match eval_res {
             Ok(value) => {
                 self.emit(HostCommand::PushChromeJson(json!({
                     "type": "excel_eval_result",
-                    "path": trimmed,
+                    "path": path,
                     "sheetIndex": sheet_idx,
                     "row": row,
                     "col": col,
@@ -197,7 +176,7 @@ impl AppState {
             Err(err) => {
                 self.emit(HostCommand::PushChromeJson(json!({
                     "type": "excel_eval_result",
-                    "path": trimmed,
+                    "path": path,
                     "sheetIndex": sheet_idx,
                     "row": row,
                     "col": col,
@@ -208,6 +187,79 @@ impl AppState {
                 })));
             }
         }
+    }
+
+    /// Evaluates a user-entered Excel formula against the cached sheets of an open workbook
+    /// (parsing asynchronously off the UI thread if not yet cached) and pushes `excel_eval_result`.
+    pub fn eval_excel_formula(
+        self: &Arc<Self>,
+        path_str: &str,
+        sheet_idx: usize,
+        row: usize,
+        col: usize,
+        formula: &str,
+        req_id: Option<&str>,
+    ) {
+        let trimmed = path_str.trim().to_string();
+        let cached = self.doc_sheets_cache.lock().unwrap().get(&trimmed).cloned();
+        if let Some(sheets) = cached {
+            let eval_res =
+                brex_core::excel_eval::evaluate_formula(formula, &sheets, sheet_idx, row, col);
+            self.emit_excel_eval_result(&trimmed, sheet_idx, row, col, formula, req_id, eval_res);
+            return;
+        }
+        let this = Arc::clone(self);
+        let formula_owned = formula.to_string();
+        let req_owned = req_id.map(str::to_string);
+        tokio::spawn(async move {
+            let path_for_parse = trimmed.clone();
+            let parsed =
+                tokio::task::spawn_blocking(move || parse_document(Path::new(&path_for_parse)))
+                    .await;
+            match parsed {
+                Ok(Ok(doc)) => {
+                    this.cache_doc_sheets(&trimmed, doc.sheets.clone());
+                    let eval_res = brex_core::excel_eval::evaluate_formula(
+                        &formula_owned,
+                        &doc.sheets,
+                        sheet_idx,
+                        row,
+                        col,
+                    );
+                    this.emit_excel_eval_result(
+                        &trimmed,
+                        sheet_idx,
+                        row,
+                        col,
+                        &formula_owned,
+                        req_owned.as_deref(),
+                        eval_res,
+                    );
+                }
+                Ok(Err(e)) => {
+                    this.emit_excel_eval_result(
+                        &trimmed,
+                        sheet_idx,
+                        row,
+                        col,
+                        &formula_owned,
+                        req_owned.as_deref(),
+                        Err(e.to_string()),
+                    );
+                }
+                Err(e) => {
+                    this.emit_excel_eval_result(
+                        &trimmed,
+                        sheet_idx,
+                        row,
+                        col,
+                        &formula_owned,
+                        req_owned.as_deref(),
+                        Err(format!("Document worker failed: {e}")),
+                    );
+                }
+            }
+        });
     }
 
     /// Saves a drag-and-dropped / file-input document into `%LOCALAPPDATA%\BrexSearch\TempDocs`

@@ -713,8 +713,14 @@ impl ChromiumHost {
                         })
                         .to_string();
                         let _ = h.send_dev_tools_message(Some(payload.as_bytes()));
+                        return;
                     }
                 }
+                self.client_state.emit(EngineEvent::ScriptResult {
+                    tab_id,
+                    request_id,
+                    result_json: Some("{\"__brexMissingBrowser\":true}".to_string()),
+                });
             }
             EngineCommand::OpenDevTools {
                 tab_id,

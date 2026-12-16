@@ -36,8 +36,10 @@ impl BrowserDatabase {
 
     fn connect(&self) -> anyhow::Result<Connection> {
         let conn = Connection::open(&self.db_path)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;",
         )?;
@@ -930,6 +932,9 @@ impl BrowserDatabase {
         if !backup_path.as_ref().is_file() {
             anyhow::bail!("Backup file does not exist");
         }
+        let base_str = self.db_path.to_string_lossy();
+        let _ = fs::remove_file(format!("{base_str}-wal"));
+        let _ = fs::remove_file(format!("{base_str}-shm"));
         fs::copy(backup_path, &self.db_path)?;
         self.run_migrations()?;
         Ok(())

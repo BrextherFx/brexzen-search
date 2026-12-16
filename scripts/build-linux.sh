@@ -52,6 +52,8 @@ if [ "$SKIP_TESTS" -eq 0 ]; then
   echo "==> [3/5] Running Rust unit & integration tests on Linux..."
   cargo test --manifest-path "$ROOT_DIR/Cargo.toml" \
     -p brex_core -p brex_ipc -p brex_browser -p brex_data -p brex_downloads -p brex_services -p brex_win
+  cargo test --manifest-path "$ROOT_DIR/Cargo.toml" \
+    -p brex_app --no-default-features --features linux-gtk
 else
   echo "==> [3/5] Skipping tests (--skip-tests)."
 fi
@@ -94,7 +96,7 @@ PREFIX="${HOME}/.local"
 mkdir -p "$PREFIX/bin" "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/256x256/apps"
 install -m 755 "$HERE/brexzen-search" "$PREFIX/bin/brexzen-search"
 install -m 644 "$HERE/brexzen-search.png" "$PREFIX/share/icons/hicolor/256x256/apps/brexzen-search.png"
-sed "s|^Exec=brexzen-search|Exec=$PREFIX/bin/brexzen-search|" "$HERE/brexzen-search.desktop" \
+sed "s|^Exec=brexzen-search|Exec=${PREFIX//|/\\|}/bin/brexzen-search|g" "$HERE/brexzen-search.desktop" \
   > "$PREFIX/share/applications/brexzen-search.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$PREFIX/share/applications" || true
 echo "Installed Brexzen Search to $PREFIX/bin/brexzen-search"
@@ -129,7 +131,7 @@ Section: web
 Priority: optional
 Architecture: ${DEB_ARCH}
 Maintainer: Brexzen Search Contributors <maintainers@brexzensearch.local>
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, libssl3 | libssl1.1, libgdk-pixbuf-2.0-0
+Depends: libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, libssl3 | libssl3t64 | libssl1.1, libgdk-pixbuf-2.0-0
 Homepage: https://github.com/BrextherFx/brexzen-search
 Description: Brexzen Search spatial browser
  Spatial, private desktop browser powered by Rust, WebKitGTK & React featuring

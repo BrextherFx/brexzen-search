@@ -92,8 +92,13 @@ impl AppState {
                         .unwrap_or_default()
                 };
                 if !clean.is_empty() {
+                    let copied = brex_win::system::copy_text_to_clipboard(&clean);
                     let mut g = self.inner.write().unwrap();
-                    g.transient_toast = Some(format!("Copied: {clean}"));
+                    g.transient_toast = Some(if copied {
+                        format!("Copied: {clean}")
+                    } else {
+                        format!("Copy failed: {clean}")
+                    });
                 }
                 self.emit(HostCommand::SyncChromeUi);
             }

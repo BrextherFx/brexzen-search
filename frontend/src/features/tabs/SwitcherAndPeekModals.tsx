@@ -98,12 +98,27 @@ export function PeekModal() {
           </div>
         </div>
         <div className="modal-body" style={{ padding: 0, height: '65vh' }}>
-          <iframe
-            src={snapshot.peekUrl}
-            title={snapshot.peekTitle || 'Link Peek'}
-            style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-          />
+          {snapshot.mcpRuntime?.remoteDebugEngine ? (
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'grid',
+                placeItems: 'center',
+                color: 'var(--text-muted)',
+                fontSize: 13,
+              }}
+            >
+              Native Link Peek active…
+            </div>
+          ) : (
+            <iframe
+              src={snapshot.peekUrl}
+              title={snapshot.peekTitle || 'Link Peek'}
+              style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+            />
+          )}
         </div>
       </div>
     </div>

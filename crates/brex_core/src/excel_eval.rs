@@ -467,17 +467,29 @@ impl<'a> Parser<'a> {
             let op = op.clone();
             self.pos += 1;
             let right = self.parse_concat(ctx, depth)?;
-            let cmp = compare_vals(&left, &right)?;
-            let res = match op.as_str() {
-                "=" => cmp == 0,
-                "<>" => cmp != 0,
-                "<" => cmp < 0,
-                "<=" => cmp <= 0,
-                ">" => cmp > 0,
-                ">=" => cmp >= 0,
-                _ => false,
-            };
-            left = CellVal::Bool(res);
+            if let CellVal::Error(e) = left {
+                left = CellVal::Error(e);
+                continue;
+            }
+            if let CellVal::Error(e) = right {
+                left = CellVal::Error(e);
+                continue;
+            }
+            match compare_vals(&left, &right) {
+                Ok(cmp) => {
+                    let res = match op.as_str() {
+                        "=" => cmp == 0,
+                        "<>" => cmp != 0,
+                        "<" => cmp < 0,
+                        "<=" => cmp <= 0,
+                        ">" => cmp > 0,
+                        ">=" => cmp >= 0,
+                        _ => false,
+                    };
+                    left = CellVal::Bool(res);
+                }
+                Err(e) => left = CellVal::Error(e),
+            }
         }
         Ok(left)
     }
@@ -488,10 +500,12 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             let right = self.parse_add(ctx, depth)?;
             if let CellVal::Error(e) = left {
-                return Ok(CellVal::Error(e));
+                left = CellVal::Error(e);
+                continue;
             }
             if let CellVal::Error(e) = right {
-                return Ok(CellVal::Error(e));
+                left = CellVal::Error(e);
+                continue;
             }
             left = CellVal::Text(format!("{}{}", left.display(), right.display()));
         }
@@ -507,9 +521,10 @@ impl<'a> Parser<'a> {
             let op = op.clone();
             self.pos += 1;
             let right = self.parse_mul(ctx, depth)?;
-            let a = require_num(&left)?;
-            let b = require_num(&right)?;
-            left = CellVal::Number(if op == "+" { a + b } else { a - b });
+            left = match num_pair_or_err(&left, &right) {
+                Ok((a, b)) => CellVal::Number(if op == "+" { a + b } else { a - b }),
+                Err(err) => err,
+            };
         }
         Ok(left)
     }
@@ -523,12 +538,11 @@ impl<'a> Parser<'a> {
             let op = op.clone();
             self.pos += 1;
             let right = self.parse_power(ctx, depth)?;
-            let a = require_num(&left)?;
-            let b = require_num(&right)?;
-            if op == "/" && b == 0.0 {
-                return Ok(CellVal::Error("#DIV/0!".into()));
-            }
-            left = CellVal::Number(if op == "*" { a * b } else { a / b });
+            left = match num_pair_or_err(&left, &right) {
+                Ok((_, b)) if op == "/" && b == 0.0 => CellVal::Error("#DIV/0!".into()),
+                Ok((a, b)) => CellVal::Number(if op == "*" { a * b } else { a / b }),
+                Err(err) => err,
+            };
         }
         Ok(left)
     }
@@ -538,9 +552,10 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(), Some(Tok::Op(s)) if s == "^") {
             self.pos += 1;
             let right = self.parse_power(ctx, depth)?;
-            let a = require_num(&left)?;
-            let b = require_num(&right)?;
-            return Ok(CellVal::Number(a.powf(b)));
+            return Ok(match num_pair_or_err(&left, &right) {
+                Ok((a, b)) => CellVal::Number(a.powf(b)),
+                Err(err) => err,
+            });
         }
         Ok(left)
     }
@@ -551,15 +566,26 @@ impl<'a> Parser<'a> {
                 let op = op.clone();
                 self.pos += 1;
                 let inner = self.parse_unary(ctx, depth)?;
-                let n = require_num(&inner)?;
-                return Ok(CellVal::Number(if op == "-" { -n } else { n }));
+                if let CellVal::Error(e) = inner {
+                    return Ok(CellVal::Error(e));
+                }
+                return Ok(match require_num(&inner) {
+                    Ok(n) => CellVal::Number(if op == "-" { -n } else { n }),
+                    Err(e) => CellVal::Error(e),
+                });
             }
         }
         let mut val = self.parse_primary(ctx, depth)?;
         while matches!(self.peek(), Some(Tok::Percent)) {
             self.pos += 1;
-            let n = require_num(&val)?;
-            val = CellVal::Number(n / 100.0);
+            if let CellVal::Error(e) = &val {
+                val = CellVal::Error(e.clone());
+                continue;
+            }
+            val = match require_num(&val) {
+                Ok(n) => CellVal::Number(n / 100.0),
+                Err(e) => CellVal::Error(e),
+            };
         }
         Ok(val)
     }
@@ -663,19 +689,21 @@ impl<'a> Parser<'a> {
         depth: usize,
     ) -> Result<ArgVal, String> {
         let Some(Tok::Ident(cell1)) = self.peek().cloned() else {
-            return Err("#NAME?".into());
+            return Ok(ArgVal::Scalar(CellVal::Error("#NAME?".into())));
         };
         let Some((r1, c1)) = parse_cell_coord(&cell1) else {
-            return Err("#NAME?".into());
+            self.pos += 1;
+            return Ok(ArgVal::Scalar(CellVal::Error("#NAME?".into())));
         };
         self.pos += 1;
         if matches!(self.peek(), Some(Tok::Colon)) {
             self.pos += 1;
             let Some(Tok::Ident(cell2)) = self.peek().cloned() else {
-                return Err("#REF!".into());
+                return Ok(ArgVal::Scalar(CellVal::Error("#REF!".into())));
             };
             let Some((r2, c2)) = parse_cell_coord(&cell2) else {
-                return Err("#REF!".into());
+                self.pos += 1;
+                return Ok(ArgVal::Scalar(CellVal::Error("#REF!".into())));
             };
             self.pos += 1;
             return Ok(ArgVal::Range {
@@ -700,6 +728,19 @@ impl<'a> Parser<'a> {
             });
         }
         Ok(ArgVal::Scalar(val))
+    }
+}
+
+fn num_pair_or_err(left: &CellVal, right: &CellVal) -> Result<(f64, f64), CellVal> {
+    if let CellVal::Error(e) = left {
+        return Err(CellVal::Error(e.clone()));
+    }
+    if let CellVal::Error(e) = right {
+        return Err(CellVal::Error(e.clone()));
+    }
+    match (require_num(left), require_num(right)) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(e), _) | (_, Err(e)) => Err(CellVal::Error(e)),
     }
 }
 

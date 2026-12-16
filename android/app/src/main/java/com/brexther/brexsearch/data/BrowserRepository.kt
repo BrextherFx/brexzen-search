@@ -21,14 +21,22 @@ class BrowserRepository(private val context: Context) {
     private val workspaceFile: File
         get() = File(context.filesDir, "brex_workspace_v1.json")
 
-    fun loadWorkspace(): PersistedWorkspace {
-        val existing = if (workspaceFile.exists()) {
-            runCatching {
-                json.decodeFromString<PersistedWorkspace>(workspaceFile.readText())
-            }.getOrNull()
-        } else null
+    private val backupWorkspaceFile: File
+        get() = File(context.filesDir, "brex_workspace_v1.json.bak")
 
-        if (existing != null && existing.spaces.isNotEmpty()) {
+    private val workspaceIoLock = Any()
+
+    fun loadWorkspace(): PersistedWorkspace = synchronized(workspaceIoLock) {
+        val candidates = listOf(workspaceFile, backupWorkspaceFile)
+        val existing = candidates.firstNotNullOfOrNull { f ->
+            if (f.isFile) {
+                runCatching { json.decodeFromString<PersistedWorkspace>(f.readText()) }
+                    .getOrNull()
+                    ?.takeIf { it.spaces.isNotEmpty() }
+            } else null
+        }
+
+        if (existing != null) {
             val withScripts = if (existing.userscripts.isEmpty()) {
                 existing.copy(userscripts = defaultBuiltInUserscripts())
             } else existing
@@ -41,27 +49,36 @@ class BrowserRepository(private val context: Context) {
                 )
                 withScripts.copy(tabs = listOf(tab), activeTabId = tab.id)
             } else withScripts
-            return withTabs
+            return@synchronized withTabs
         }
 
-        return createDefaultWorkspace()
+        return@synchronized createDefaultWorkspace()
     }
 
     fun saveWorkspace(workspace: PersistedWorkspace) {
-        runCatching {
-            val tmp = File(context.filesDir, "brex_workspace_v1.tmp")
-            tmp.writeText(json.encodeToString(workspace))
-            if (workspaceFile.exists()) {
-                workspaceFile.delete()
+        synchronized(workspaceIoLock) {
+            runCatching {
+                val payload = json.encodeToString(workspace)
+                val tmp = File(context.filesDir, "brex_workspace_v1.tmp")
+                tmp.writeText(payload)
+                if (workspaceFile.isFile) {
+                    runCatching { workspaceFile.copyTo(backupWorkspaceFile, overwrite = true) }
+                    workspaceFile.delete()
+                }
+                if (!tmp.renameTo(workspaceFile)) {
+                    workspaceFile.writeText(payload)
+                    tmp.delete()
+                }
             }
-            tmp.renameTo(workspaceFile)
         }
     }
 
     fun exportBackupJson(workspace: PersistedWorkspace): String = json.encodeToString(workspace)
 
     fun importBackupJson(rawJson: String): PersistedWorkspace? =
-        runCatching { json.decodeFromString<PersistedWorkspace>(rawJson) }.getOrNull()
+        runCatching { json.decodeFromString<PersistedWorkspace>(rawJson) }
+            .getOrNull()
+            ?.takeIf { it.spaces.isNotEmpty() }
 
     fun createDefaultWorkspace(): PersistedWorkspace {
         val personal = BrowserSpace(

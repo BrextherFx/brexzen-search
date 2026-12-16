@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.brexther.brexsearch.BuildConfig
 import com.brexther.brexsearch.core.OkLabColor
 import com.brexther.brexsearch.model.MemberIdentity
 import java.io.File
@@ -320,13 +321,14 @@ fun BrexMemberIdCard(
                             overflow = TextOverflow.Ellipsis,
                         )
 
-                        Spacer(Modifier.height(7.dp))
+                        Spacer(Modifier.height(if (cardWidth < 250.dp) 4.dp else 7.dp))
 
                         // Circular Tilted Rubber Stamp Seal ("EARLY '26")
+                        val stampSize = (cardWidth * 0.195f).coerceIn(40.dp, 54.dp)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(stampSize)
                                 .rotate(-11f),
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -560,8 +562,9 @@ fun BrexMemberIdCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
+                            val verNum = BuildConfig.VERSION_NAME.substringBefore("-")
                             Text(
-                                if (preview) "DRAFT · V1.0.44" else "BREXZEN v1.0.44",
+                                if (preview) "DRAFT · V$verNum" else "BREXZEN v$verNum",
                                 fontSize = 8.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,

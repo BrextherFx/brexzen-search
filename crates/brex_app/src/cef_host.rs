@@ -92,6 +92,7 @@ enum PendingEvalKind {
     AgentRead(oneshot::Sender<Option<AgentPageSnapshot>>),
     AgentWait(oneshot::Sender<bool>),
     AgentAct(oneshot::Sender<(bool, String)>),
+    AgentEval(oneshot::Sender<Result<String, String>>),
 }
 
 fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
@@ -583,6 +584,20 @@ impl CefBrowserBridge {
                     ),
                 });
             }
+            HostCommand::AgentEvalJs {
+                tab_id,
+                script,
+                reply,
+            } => {
+                let req_id = self.next_eval_id.fetch_add(1, Ordering::SeqCst);
+                self.pending_evals
+                    .insert(req_id, PendingEvalKind::AgentEval(reply));
+                self.cef_host.execute_command(EngineCommand::EvaluateScript {
+                    tab_id,
+                    request_id: req_id,
+                    script,
+                });
+            }
             HostCommand::ApplyDuskAllTabs => {
                 let (dusk_on, disabled_hosts, tab_urls): (bool, Vec<String>, Vec<(Uuid, String)>) = {
                     let g = self.app.inner.read().unwrap();
@@ -1011,6 +1026,17 @@ impl CefBrowserBridge {
                         let ok = val.as_ref().and_then(|v| v.get("ok")).and_then(|x| x.as_bool()).unwrap_or(false);
                         let msg = val.as_ref().and_then(|v| v.get("message")).and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let _ = tx.send((ok, msg));
+                    }
+                    PendingEvalKind::AgentEval(tx) => {
+                        match val {
+                            Some(v) => {
+                                let serialized = serde_json::to_string(&v).unwrap_or_else(|_| "null".into());
+                                let _ = tx.send(Ok(serialized));
+                            }
+                            None => {
+                                let _ = tx.send(Ok("null".to_string()));
+                            }
+                        }
                     }
                 }
             }

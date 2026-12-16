@@ -1,8 +1,3 @@
-use windows::core::HSTRING;
-use windows::Security::Credentials::UI::{
-    UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
-};
-
 #[derive(Debug, Clone)]
 pub struct HelloVerificationResult {
     pub verified: bool,
@@ -10,9 +5,14 @@ pub struct HelloVerificationResult {
     pub status_message: String,
 }
 
-pub struct WindowsHelloService;
+#[cfg(windows)]
+mod win_impl {
+    use windows::core::HSTRING;
+    use windows::Security::Credentials::UI::{
+        UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
+    };
+    use super::HelloVerificationResult;
 
-impl WindowsHelloService {
     pub fn is_available() -> bool {
         UserConsentVerifier::CheckAvailabilityAsync()
             .and_then(|op| op.join())
@@ -82,6 +82,93 @@ impl WindowsHelloService {
                 hardware_available: true,
                 status_message: format!("Windows Hello check failed: {e}"),
             },
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod unix_impl {
+    use std::path::Path;
+    use std::process::Command;
+    use super::HelloVerificationResult;
+
+    fn fprintd_available() -> bool {
+        Path::new("/usr/bin/fprintd-verify").exists()
+            || Path::new("/bin/fprintd-verify").exists()
+    }
+
+    pub fn is_available() -> bool {
+        if !fprintd_available() {
+            return false;
+        }
+        Command::new("fprintd-list")
+            .arg(std::env::var("USER").unwrap_or_default())
+            .output()
+            .map(|o| {
+                o.status.success()
+                    && String::from_utf8_lossy(&o.stdout).contains("Finger")
+            })
+            .unwrap_or(false)
+    }
+
+    pub fn request_verification(_reason: &str) -> HelloVerificationResult {
+        if !is_available() {
+            return HelloVerificationResult {
+                verified: false,
+                hardware_available: false,
+                status_message: "Biometric verification (fprintd) is not configured on this device."
+                    .to_string(),
+            };
+        }
+        match Command::new("fprintd-verify").output() {
+            Ok(out) if out.status.success() => HelloVerificationResult {
+                verified: true,
+                hardware_available: true,
+                status_message: "Verified".to_string(),
+            },
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                HelloVerificationResult {
+                    verified: false,
+                    hardware_available: true,
+                    status_message: if text.is_empty() {
+                        "Fingerprint verification failed or was canceled.".to_string()
+                    } else {
+                        text
+                    },
+                }
+            }
+            Err(e) => HelloVerificationResult {
+                verified: false,
+                hardware_available: false,
+                status_message: format!("Biometric verification failed: {e}"),
+            },
+        }
+    }
+}
+
+pub struct WindowsHelloService;
+
+impl WindowsHelloService {
+    pub fn is_available() -> bool {
+        #[cfg(windows)]
+        {
+            win_impl::is_available()
+        }
+        #[cfg(not(windows))]
+        {
+            unix_impl::is_available()
+        }
+    }
+
+    pub fn request_verification(reason: &str) -> HelloVerificationResult {
+        #[cfg(windows)]
+        {
+            win_impl::request_verification(reason)
+        }
+        #[cfg(not(windows))]
+        {
+            unix_impl::request_verification(reason)
         }
     }
 }

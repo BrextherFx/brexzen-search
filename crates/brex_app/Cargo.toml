@@ -8,6 +8,7 @@ build = "build.rs"
 default = ["cef-engine"]
 cef-engine = ["dep:cef", "dep:brex_chromium", "dep:brex_browser"]
 lite-webview2 = ["dep:webview2-com"]
+linux-gtk = []
 
 [lib]
 name = "BrexzenSearch"
@@ -19,24 +20,32 @@ name = "BrexzenSearchLite"
 path = "src/lite_main.rs"
 required-features = ["lite-webview2"]
 
+[[bin]]
+name = "BrexzenSearchLinux"
+path = "src/linux_main.rs"
+required-features = ["linux-gtk"]
+
 [dependencies]
 anyhow.workspace = true
-brex_browser = { path = "../brex_browser", optional = true }
-brex_chromium = { path = "../brex_chromium", optional = true }
 brex_core = { path = "../brex_core" }
 brex_data = { path = "../brex_data" }
 brex_ipc = { path = "../brex_ipc" }
 brex_services = { path = "../brex_services" }
 brex_win = { path = "../brex_win" }
-cef = { workspace = true, optional = true }
 chrono.workspace = true
 html-escape.workspace = true
+reqwest.workspace = true
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+brex_browser = { path = "../brex_browser", optional = true }
+brex_chromium = { path = "../brex_chromium", optional = true }
+cef = { workspace = true, optional = true }
 webview2-com = { workspace = true, optional = true }
 windows = { workspace = true, features = [
     "Foundation",
@@ -54,3 +63,6 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
+  Check,
   Compass,
+  Copy,
   FolderSync,
   Globe,
   Info,
@@ -14,6 +16,7 @@ import {
   Settings,
   Shield,
   Sliders,
+  Terminal,
 } from 'lucide-react';
 import { UiButton, UiSearchInput } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
@@ -43,6 +46,7 @@ const SECTIONS = [
   { id: 'shortcuts', label: 'Keyboard & Mouse', icon: Keyboard, keywords: 'shortcuts hotkeys omnibox keybindings' },
   { id: 'search', label: 'Search & Autotype', icon: Search, keywords: 'search engine google bing duckduckgo suggestions autotype inline keywords' },
   { id: 'ai', label: 'AI Assistant', icon: Bot, keywords: 'ai assistant gemini openai local ollama api key summarize' },
+  { id: 'developer', label: 'Developer & MCP', icon: Terminal, keywords: 'mcp server remote debugging cdp devtools webkit inspector claude cursor agent stdio http' },
   { id: 'about', label: 'About', icon: Info, keywords: 'version chromium cef engine rust build credits update' },
 ];
 
@@ -232,7 +236,16 @@ export function SettingsPage() {
   const [aiKeyDraft, setAiKeyDraft] = useState('');
   const [extUrl, setExtUrl] = useState('');
   const [filterQ, setFilterQ] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [mcpPortDraft, setMcpPortDraft] = useState('');
+  const [debugPortDraft, setDebugPortDraft] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const copySnippet = (id: string, text: string) => {
+    void navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1600);
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1365,6 +1378,209 @@ export function SettingsPage() {
                   ))}
                 </div>
               </div>
+            )}
+
+            {activeSec === 'developer' && (
+              <>
+                <div className="settings-group">
+                  <div className="settings-group-label">System MCP Server (Model Context Protocol)</div>
+                  <div className="card-section" style={{ paddingBottom: 14 }}>
+                    <SettingToggle
+                      label="Enable System MCP Server"
+                      hint="Expose open tabs, live JS execution, DOM automation, Shield telemetry, documents & system info to AI tools over localhost HTTP/SSE"
+                      value={Boolean(s.mcpServerEnabled)}
+                      settingKey="mcpServerEnabled"
+                    />
+                    <div className="setting-row">
+                      <div>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>Server Status &amp; Loopback Port</div>
+                        <div style={{ fontSize: 11.5, color: snapshot.mcpRuntime?.error ? '#ef4444' : 'var(--text-muted)' }}>
+                          {snapshot.mcpRuntime?.error
+                            ? snapshot.mcpRuntime.error
+                            : snapshot.mcpRuntime?.listeningPort
+                              ? `Listening on http://127.0.0.1:${snapshot.mcpRuntime.listeningPort}/mcp · ${snapshot.mcpRuntime.requestCount ?? 0} requests`
+                              : 'Stopped · binds strictly to 127.0.0.1'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          min={1024}
+                          max={65535}
+                          className="field-input"
+                          style={{ width: 92, textAlign: 'center' }}
+                          value={mcpPortDraft || String(s.mcpPort ?? 9229)}
+                          onChange={(e) => setMcpPortDraft(e.target.value)}
+                          onBlur={() => {
+                            const n = Number(mcpPortDraft || s.mcpPort || 9229);
+                            if (Number.isFinite(n) && n >= 1024 && n <= 65535) {
+                              postToHost({ type: 'update_settings', patch: { mcpPort: Math.round(n) } });
+                            }
+                            setMcpPortDraft('');
+                          }}
+                        />
+                        <UiButton size="sm" onClick={() => postToHost({ type: 'test_mcp_server' })}>
+                          Test Health
+                        </UiButton>
+                      </div>
+                    </div>
+                    <SettingToggle
+                      label="Require Bearer Authentication Token"
+                      hint="Protect local HTTP/SSE MCP requests with Authorization: Bearer token"
+                      value={Boolean(s.mcpRequireAuth)}
+                      settingKey="mcpRequireAuth"
+                    />
+                    <div className="setting-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>MCP Bearer Token</div>
+                        <code style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          {s.mcpAuthToken ? `${String(s.mcpAuthToken).slice(0, 8)}••••••••••••` : 'Generated automatically when enabled'}
+                        </code>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {s.mcpAuthToken && (
+                          <UiButton
+                            size="sm"
+                            onClick={() => copySnippet('tok', String(s.mcpAuthToken))}
+                          >
+                            {copiedId === 'tok' ? <Check size={13} /> : <Copy size={13} />}
+                            <span>{copiedId === 'tok' ? 'Copied' : 'Copy Token'}</span>
+                          </UiButton>
+                        )}
+                        <UiButton
+                          size="sm"
+                          onClick={() => postToHost({ type: 'regenerate_mcp_token' })}
+                        >
+                          <RefreshCw size={13} />
+                          <span>Rotate Token</span>
+                        </UiButton>
+                      </div>
+                    </div>
+                    <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>Connect External AI Clients (Claude Desktop, Cursor, Antigravity, VS Code)</div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <UiButton
+                            size="sm"
+                            onClick={() => {
+                              const port = snapshot.mcpRuntime?.listeningPort ?? s.mcpPort ?? 9229;
+                              const cfg = {
+                                mcpServers: {
+                                  'brexzen-search': {
+                                    url: `http://127.0.0.1:${port}/mcp`,
+                                    ...(s.mcpRequireAuth && s.mcpAuthToken
+                                      ? { headers: { Authorization: `Bearer ${s.mcpAuthToken}` } }
+                                      : {}),
+                                  },
+                                },
+                              };
+                              copySnippet('http', JSON.stringify(cfg, null, 2));
+                            }}
+                          >
+                            {copiedId === 'http' ? <Check size={13} /> : <Copy size={13} />}
+                            <span>{copiedId === 'http' ? 'Copied' : 'Copy HTTP Config'}</span>
+                          </UiButton>
+                          <UiButton
+                            size="sm"
+                            variant="primary"
+                            onClick={() => {
+                              const exe = snapshot.mcpRuntime?.executablePath || 'BrexzenSearch';
+                              const cfg = {
+                                mcpServers: {
+                                  'brexzen-search': {
+                                    command: exe,
+                                    args: ['--mcp-stdio'],
+                                  },
+                                },
+                              };
+                              copySnippet('stdio', JSON.stringify(cfg, null, 2));
+                            }}
+                          >
+                            {copiedId === 'stdio' ? <Check size={13} /> : <Copy size={13} />}
+                            <span>{copiedId === 'stdio' ? 'Copied' : 'Copy Stdio Config'}</span>
+                          </UiButton>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        Streamable HTTP endpoint: <code>http://127.0.0.1:{snapshot.mcpRuntime?.listeningPort ?? s.mcpPort ?? 9229}/mcp</code> · Stdio bridge: <code>--mcp-stdio</code> (16 tools + 3 resources)
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="settings-group">
+                  <div className="settings-group-label">Remote Debugging Protocol (CDP / WebKit Inspector)</div>
+                  <div className="card-section" style={{ paddingBottom: 12 }}>
+                    <SettingToggle
+                      label="Enable Remote Debugging Server"
+                      hint="Expose Chrome DevTools Protocol (Windows CEF/WebView2) or WebKit Remote Inspector (Linux) on localhost"
+                      value={Boolean(s.remoteDebuggingEnabled)}
+                      settingKey="remoteDebuggingEnabled"
+                    />
+                    <div className="setting-row">
+                      <div>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>
+                          Remote Debugging Port ({snapshot.mcpRuntime?.remoteDebugEngine || 'browser'})
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          {snapshot.mcpRuntime?.remoteDebugActivePort
+                            ? `Live DevTools active on 127.0.0.1:${snapshot.mcpRuntime.remoteDebugActivePort}`
+                            : s.remoteDebuggingEnabled
+                              ? `Restart Brexzen Search (or launch with --remote-debugging-port=${s.remoteDebuggingPort ?? 9222}) to bind`
+                              : 'Disabled · only opens localhost debugging when explicitly enabled'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          min={1024}
+                          max={65535}
+                          className="field-input"
+                          style={{ width: 92, textAlign: 'center' }}
+                          value={debugPortDraft || String(s.remoteDebuggingPort ?? 9222)}
+                          onChange={(e) => setDebugPortDraft(e.target.value)}
+                          onBlur={() => {
+                            const n = Number(debugPortDraft || s.remoteDebuggingPort || 9222);
+                            if (Number.isFinite(n) && n >= 1024 && n <= 65535) {
+                              postToHost({
+                                type: 'update_settings',
+                                patch: { remoteDebuggingPort: Math.round(n) },
+                              });
+                            }
+                            setDebugPortDraft('');
+                          }}
+                        />
+                        {snapshot.mcpRuntime?.remoteDebugActivePort && (
+                          <UiButton
+                            size="sm"
+                            onClick={() => {
+                              const p = snapshot.mcpRuntime?.remoteDebugActivePort;
+                              const path =
+                                snapshot.mcpRuntime?.remoteDebugEngine === 'webkitgtk'
+                                  ? `http://127.0.0.1:${p}`
+                                  : `http://127.0.0.1:${p}/json/list`;
+                              postToHost({ type: 'navigate', input: path, newTab: true });
+                            }}
+                          >
+                            Inspect Targets
+                          </UiButton>
+                        )}
+                      </div>
+                    </div>
+                    <SettingToggle
+                      label="Allow signed coding agents via local IPC"
+                      value={s.codingAgentsEnabled}
+                      settingKey="codingAgentsEnabled"
+                    />
+                    <SettingToggle
+                      label="Developer mode for local sites"
+                      hint="Keep dev localhost origins and inspector helpers ready"
+                      value={Boolean(s.developerModeLocalSites)}
+                      settingKey="developerModeLocalSites"
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
             {activeSec === 'about' && (

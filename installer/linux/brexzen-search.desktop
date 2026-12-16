@@ -1,0 +1,23 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Brexzen Search
+GenericName=Web Browser
+Comment=Spatial, private browser powered by Rust, WebKitGTK & React
+Exec=brexzen-search %U
+Icon=brexzen-search
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;application/pdf;image/webp;
+StartupNotify=true
+StartupWMClass=BrexzenSearchLinux
+Keywords=browser;web;privacy;workspaces;documents;ai;
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=brexzen-search --new-instance
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=brexzen-search --new-instance --private

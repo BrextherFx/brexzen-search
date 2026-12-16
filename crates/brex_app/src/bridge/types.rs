@@ -157,6 +157,11 @@ pub enum HostCommand {
         value: Option<String>,
         reply: oneshot::Sender<(bool, String)>,
     },
+    AgentEvalJs {
+        tab_id: Uuid,
+        script: String,
+        reply: oneshot::Sender<Result<String, String>>,
+    },
     ApplyDuskAllTabs,
     CaptureTabScreenshot {
         tab_id: Uuid,
@@ -283,4 +288,10 @@ pub struct BrowserState {
     pub consent_queue: Vec<PendingConsentModal>,
     pub import_preview_cache: Option<ImportPreview>,
     pub revealed_credentials: HashMap<Uuid, String>,
+    pub mcp_listening_port: Option<u16>,
+    pub mcp_error: Option<String>,
+    pub mcp_request_count: u64,
+    pub remote_debug_active_port: Option<u16>,
+    pub remote_debug_engine: String,
+    pub current_exe_path: String,
 }

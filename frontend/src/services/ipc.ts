@@ -10,6 +10,13 @@ declare global {
         removeEventListener?: (type: 'message', fn: (ev: { data: unknown }) => void) => void;
       };
     };
+    webkit?: {
+      messageHandlers?: {
+        brexChrome?: {
+          postMessage: (msg: string) => void;
+        };
+      };
+    };
     __brexOnHostMessage?: (evOrMsg: unknown) => void;
   }
 }
@@ -19,6 +26,10 @@ export function postToHost(payload: Record<string, unknown>): void {
   try {
     if (window.brexChrome?.postMessage) {
       window.brexChrome.postMessage(serialized);
+      return;
+    }
+    if (window.webkit?.messageHandlers?.brexChrome?.postMessage) {
+      window.webkit.messageHandlers.brexChrome.postMessage(serialized);
       return;
     }
     window.chrome?.webview?.postMessage(serialized);

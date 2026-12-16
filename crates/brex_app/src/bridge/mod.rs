@@ -67,6 +67,7 @@ pub struct AppState {
     pub(super) hello_available_cache: bool,
     pub sleeping_since: RwLock<HashMap<Uuid, chrono::DateTime<Utc>>>,
     pub doc_sheets_cache: Mutex<HashMap<String, Vec<brex_core::documents::DocumentSheet>>>,
+    pub(super) mcp_shutdown: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
 }
 
 impl AppState {
@@ -207,6 +208,21 @@ impl AppState {
             consent_queue: Vec::new(),
             import_preview_cache: None,
             revealed_credentials: HashMap::new(),
+            mcp_listening_port: None,
+            mcp_error: None,
+            mcp_request_count: 0,
+            remote_debug_active_port: None,
+            remote_debug_engine: if cfg!(target_os = "linux") {
+                "webkitgtk".to_string()
+            } else if cfg!(feature = "lite-webview2") {
+                "webview2".to_string()
+            } else {
+                "chromium-cef".to_string()
+            },
+            current_exe_path: std::env::current_exe()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         };
 
         let is_default = ProtocolRegistrationService::is_default_http_browser();
@@ -232,6 +248,7 @@ impl AppState {
             hello_available_cache: hello_avail,
             sleeping_since: RwLock::new(HashMap::new()),
             doc_sheets_cache: Mutex::new(HashMap::new()),
+            mcp_shutdown: Mutex::new(None),
         })
     }
 
@@ -473,6 +490,15 @@ impl AppState {
                 "otherDevices": g.sync_other_devices,
             },
             "recentTabOrder": g.recent_tab_history.iter().copied().collect::<Vec<_>>(),
+            "mcpRuntime": {
+                "listeningPort": g.mcp_listening_port,
+                "error": g.mcp_error,
+                "requestCount": g.mcp_request_count,
+                "remoteDebugActivePort": g.remote_debug_active_port,
+                "remoteDebugEngine": g.remote_debug_engine,
+                "executablePath": g.current_exe_path,
+                "os": std::env::consts::OS,
+            },
         })
     }
 

@@ -775,6 +775,118 @@ fun ManagementHubScreen(
                         }
 
                         item {
+                            val pid = remember { android.os.Process.myPid() }
+                            val activePort = state.mcpListeningPort
+                            val effectivePort = activePort ?: settings.mcpPort
+                            val devtoolsSocket = "webview_devtools_remote_$pid"
+                            SectionBlock("System MCP Server & Remote Debugging") {
+                                Surface(
+                                    color = if (activePort != null) Color(0x224ADE80) else if (state.mcpError != null) Color(0x22F87171) else Color(0x2294A3B8),
+                                    shape = RoundedCornerShape(999.dp),
+                                ) {
+                                    Text(
+                                        text = when {
+                                            state.mcpError != null -> "Error: ${state.mcpError}"
+                                            activePort != null -> "MCP Listening · http://127.0.0.1:$activePort/mcp (${state.mcpRequestCount} req)"
+                                            else -> "MCP Server Stopped (127.0.0.1:${settings.mcpPort})"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (activePort != null) Color(0xFF4ADE80) else if (state.mcpError != null) Color(0xFFF87171) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+
+                                ToggleManageRow(
+                                    "Local System MCP Server",
+                                    "Expose tabs, WebView DOM/JS execution, Ad Shield & device debug info on 127.0.0.1",
+                                    settings.mcpServerEnabled,
+                                ) { v ->
+                                    vm.setMcpServerEnabled(v)
+                                }
+
+                                Text("MCP Port (${settings.mcpPort})", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(9229, 9230, 9333).forEach { port ->
+                                        FilterChip(
+                                            selected = settings.mcpPort == port,
+                                            onClick = { vm.updateMcpPort(port) },
+                                            label = { Text("$port") },
+                                        )
+                                    }
+                                }
+
+                                ToggleManageRow(
+                                    "Require Bearer Token Auth",
+                                    "Require Authorization: Bearer <token> header for /mcp requests",
+                                    settings.mcpRequireAuth,
+                                ) { v ->
+                                    vm.updateSettings { it.copy(mcpRequireAuth = v) }
+                                }
+
+                                if (settings.mcpAuthToken.isNotBlank()) {
+                                    Text(
+                                        text = "Token: ${settings.mcpAuthToken.take(8)}••••••••",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                ToggleManageRow(
+                                    "WebView Remote Debugging (DevTools)",
+                                    "Enable chrome://inspect/#devices & ADB DevTools socket ($devtoolsSocket)",
+                                    settings.remoteDebuggingEnabled || BuildConfig.DEBUG,
+                                ) { v ->
+                                    vm.updateSettings { it.copy(remoteDebuggingEnabled = v) }
+                                }
+
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        val authLine = if (settings.mcpRequireAuth && settings.mcpAuthToken.isNotBlank()) {
+                                            ",\n      \"headers\": { \"Authorization\": \"Bearer ${settings.mcpAuthToken}\" }"
+                                        } else {
+                                            ""
+                                        }
+                                        val cfg = """{
+  "mcpServers": {
+    "brexzen-search-android": {
+      "url": "http://127.0.0.1:$effectivePort/mcp"$authLine
+    }
+  }
+}"""
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Brexzen Android MCP Config", cfg))
+                                        vm.showToast("Copied MCP JSON config")
+                                    }) {
+                                        Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Copy MCP Config")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        val adbCmd = "adb forward tcp:$effectivePort tcp:$effectivePort && adb forward tcp:9222 localabstract:$devtoolsSocket"
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("ADB Forward Commands", adbCmd))
+                                        vm.showToast("Copied ADB forward commands")
+                                    }) {
+                                        Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Copy ADB Cmd")
+                                    }
+                                    OutlinedButton(onClick = { vm.regenerateMcpToken() }) {
+                                        Text("Rotate Token")
+                                    }
+                                    Button(onClick = { vm.testMcpServer() }) {
+                                        Text("Ping MCP")
+                                    }
+                                }
+                                if (state.mcpTestOutput.isNotEmpty()) {
+                                    Text(state.mcpTestOutput, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+
+                        item {
                             SectionBlock("Workspace Backup & Version Info") {
                                 Text("Brexzen Search Android v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(

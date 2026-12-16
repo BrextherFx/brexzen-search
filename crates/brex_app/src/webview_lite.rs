@@ -188,6 +188,10 @@ impl WebViewHost {
                 "--autoplay-policy=document-user-activation-required".to_string(),
                 "--renderer-process-limit=10".to_string(),
             ];
+            if let Some(debug_port) = g.remote_debug_active_port {
+                args.push(format!("--remote-debugging-port={debug_port}"));
+                args.push("--remote-allow-origins=*".to_string());
+            }
             match g.settings.proxy.mode {
                 ProxyMode::Http if !g.settings.proxy.host.trim().is_empty() && g.settings.proxy.port > 0 => {
                     args.push(format!("--proxy-server={}:{}", g.settings.proxy.host.trim(), g.settings.proxy.port));
@@ -1277,6 +1281,33 @@ impl WebViewHost {
                     }
                 } else {
                     let _ = reply.send((false, "Tab is not loaded".into()));
+                }
+            }
+            HostCommand::AgentEvalJs {
+                tab_id,
+                script,
+                reply,
+            } => {
+                if let Some(tw) = self.tabs.get(&tab_id) {
+                    let mut reply_opt = Some(reply);
+                    unsafe {
+                        let h = HSTRING::from(&script);
+                        let _ = tw.wv.ExecuteScript(
+                            PCWSTR(h.as_ptr()),
+                            &ExecuteScriptCompletedHandler::create(Box::new(move |res, out| {
+                                if let Some(tx) = reply_opt.take() {
+                                    if res.is_ok() {
+                                        let _ = tx.send(Ok(out));
+                                    } else {
+                                        let _ = tx.send(Err("WebView2 script execution failed.".into()));
+                                    }
+                                }
+                                Ok(())
+                            })),
+                        );
+                    }
+                } else {
+                    let _ = reply.send(Err("Tab is not loaded.".into()));
                 }
             }
             HostCommand::ApplyDuskAllTabs => {

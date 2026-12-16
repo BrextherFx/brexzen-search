@@ -416,11 +416,13 @@ impl AppState {
 
             match pkg_path {
                 Ok(path) => {
-                    let is_exe = path
+                    let ext = path
                         .extension()
                         .and_then(|e| e.to_str())
-                        .map(|e| e.eq_ignore_ascii_case("exe"))
-                        .unwrap_or(false);
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let is_exe = ext == "exe";
+                    let is_appimage = ext == "appimage";
                     if is_exe {
                         {
                             let mut g = this.inner.write().unwrap();
@@ -443,14 +445,37 @@ impl AppState {
                         } else {
                             this.emit(HostCommand::QuitApplication);
                         }
+                    } else if is_appimage && cfg!(target_os = "linux") {
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+                        }
+                        {
+                            let mut g = this.inner.write().unwrap();
+                            g.update_ready_path = Some(path.to_string_lossy().into_owned());
+                            g.update_status = "installing".to_string();
+                            g.update_error = None;
+                        }
+                        this.persist_all();
+                        let spawn_res = std::process::Command::new(&path).spawn();
+                        if let Err(e) = spawn_res {
+                            let mut g = this.inner.write().unwrap();
+                            g.update_status = "error".to_string();
+                            g.update_error = Some(format!("Failed to launch AppImage: {e}"));
+                            g.transient_toast =
+                                Some("Failed to launch Brexzen Search AppImage.".into());
+                            drop(g);
+                            this.emit(HostCommand::SyncChromeUi);
+                        } else {
+                            this.emit(HostCommand::QuitApplication);
+                        }
                     } else {
-                        let _ = std::process::Command::new("explorer.exe")
-                            .arg(format!("/select,{}", path.display()))
-                            .spawn();
+                        open_in_file_manager(&path, true);
                         let mut g = this.inner.write().unwrap();
                         g.update_ready_path = Some(path.to_string_lossy().into_owned());
                         g.update_status = "ready".to_string();
-                        g.transient_toast = Some("Downloaded portable update archive.".into());
+                        g.transient_toast = Some("Downloaded update package.".into());
                         drop(g);
                         this.emit(HostCommand::SyncChromeUi);
                     }
@@ -644,5 +669,27 @@ impl AppState {
         }
 
         script
+    }
+}
+
+pub(crate) fn open_in_file_manager(path: &std::path::Path, reveal: bool) {
+    #[cfg(windows)]
+    {
+        if reveal {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(format!("/select,{}", path.display()))
+                .spawn();
+        } else {
+            let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let target = if reveal {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
     }
 }

@@ -6,6 +6,9 @@
 *.css text eol=lf
 *.html text eol=lf
 *.md text eol=lf
+*.sh text eol=lf
+*.desktop text eol=lf
+*.appdata.xml text eol=lf
 *.iss text eol=crlf
 *.ps1 text eol=crlf
 *.png binary

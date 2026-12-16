@@ -2,14 +2,18 @@
 #![recursion_limit = "512"]
 
 pub mod bridge;
-#[cfg(feature = "cef-engine")]
+#[cfg(all(windows, feature = "cef-engine"))]
 pub mod cef_host;
+#[cfg(feature = "linux-gtk")]
+pub mod linux_gtk;
+pub mod mcp;
 pub mod ui;
-#[cfg(feature = "lite-webview2")]
+#[cfg(all(windows, feature = "lite-webview2"))]
 pub mod webview_lite;
+#[cfg(windows)]
 pub mod win32;
 
-#[cfg(feature = "cef-engine")]
+#[cfg(all(windows, feature = "cef-engine"))]
 mod cef_entry {
     use std::cell::RefCell;
     use std::ffi::c_void;
@@ -135,6 +139,11 @@ pub extern "system" fn RunWinMain(
     let _rt_guard = rt.enter();
 
     let cli_args = wide_cmdline_args(lp_cmd_line);
+    if cli_args.iter().any(|a| a == "--mcp-stdio") {
+        drop(rt);
+        crate::mcp::run_mcp_stdio_bridge(&cli_args);
+        return 0;
+    }
     let has_smoke = cli_args.iter().any(|a| a.starts_with("--smoke-timeout-ms="));
     if !has_smoke && rt.block_on(SingleInstancePipe::try_forward_to_existing(&cli_args, None)) {
         return 0;
@@ -182,18 +191,26 @@ pub extern "system" fn RunWinMain(
     let cef_data_dir = app.data_manager.root_path.join("CefData");
     ensure_app_dir_sandbox_acl(&cef_data_dir);
 
-    let smoke_debug_port = if has_smoke
-        && cli_args.iter().any(|a| a.starts_with("--smoke-data-dir="))
-    {
-        cli_args
-            .iter()
-            .find_map(|a| a.strip_prefix("--smoke-debug-port="))
-            .and_then(|v| v.parse::<u16>().ok())
-            .filter(|&p| p >= 9000)
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    let cli_debug_port = cli_args
+        .iter()
+        .find_map(|a| {
+            a.strip_prefix("--smoke-debug-port=")
+                .or_else(|| a.strip_prefix("--remote-debugging-port="))
+        })
+        .and_then(|v| v.parse::<u16>().ok())
+        .filter(|&p| p >= 1024);
+
+    let active_debug_port = cli_debug_port.or_else(|| {
+        let g = app.inner.read().unwrap();
+        if g.settings.remote_debugging_enabled {
+            Some(g.settings.remote_debugging_port.clamp(1024, 65535))
+        } else {
+            None
+        }
+    });
+    if let Some(p) = active_debug_port {
+        app.inner.write().unwrap().remote_debug_active_port = Some(p);
+    }
 
     // Configure Chromium CEF settings (proxy, cache directory, hardware acceleration, sandbox)
     let cef_rt_cfg = {
@@ -208,7 +225,7 @@ pub extern "system" fn RunWinMain(
             proxy_port: g.settings.proxy.port,
             hardware_acceleration: true,
             background_color: 0xFF181B23,
-            remote_debugging_port: smoke_debug_port,
+            remote_debugging_port: active_debug_port.unwrap_or(0),
         }
     };
 
@@ -488,6 +505,7 @@ pub extern "system" fn RunWinMain(
             app_agent_count.emit(HostCommand::SyncChromeUi);
         }),
     );
+    app.sync_mcp_server();
 
     let app_hotkey = Arc::clone(&app);
     let hotkey_svc = GlobalHotKeyService::new(move |id| {
@@ -594,6 +612,7 @@ pub extern "system" fn RunWinMain(
         }
         drop(b_rc);
     }
+    app.stop_mcp_server();
     drop(_single_pipe);
     drop(_agent_pipe);
     drop(bridge);
@@ -675,5 +694,5 @@ fn ensure_app_dir_sandbox_acl(cef_data_dir: &std::path::Path) {
 }
 }
 
-#[cfg(feature = "cef-engine")]
+#[cfg(all(windows, feature = "cef-engine"))]
 pub use cef_entry::RunWinMain;

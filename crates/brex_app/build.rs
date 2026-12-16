@@ -66,9 +66,11 @@ fn main() {
     let app_manifest = manifest_dir.join("app.manifest");
 
     println!("cargo::rerun-if-env-changed=BREX_CEF_LOCALES");
+    let is_win_target = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let has_cef_engine = env::var_os("CARGO_FEATURE_CEF_ENGINE").is_some();
     let has_lite_webview2 = env::var_os("CARGO_FEATURE_LITE_WEBVIEW2").is_some();
 
+    if is_win_target {
     // 1. Compile Search.ico + VERSIONINFO into BrexzenSearch.dll (CEF) and BrexzenSearchLite.exe (Lite)
     let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.46".to_string());
     let parts: Vec<u16> = version
@@ -185,6 +187,7 @@ END
                 copy_if_needed(&cef_dir.join("locales").join(loc), &dst_locales.join(loc));
             }
         }
+    }
     }
 
     // 3. Embed compiled Vite React shell bundle (`frontend/dist`) into OUT_DIR/frontend_assets.rs

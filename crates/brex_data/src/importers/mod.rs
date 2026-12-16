@@ -68,30 +68,77 @@ impl BrowserImportService {
     }
 
     pub fn detect_installed_browsers(&self) -> Vec<DetectedBrowserSource> {
-        let local = std::env::var("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let roaming = std::env::var("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default();
         let mut results = Vec::new();
 
-        let chromium_candidates: &[(&str, BrowserFamily, &str, bool)] = &[
-            ("Google Chrome", BrowserFamily::Chromium, r"Google\Chrome\User Data", false),
-            ("Google Chrome Beta", BrowserFamily::Chromium, r"Google\Chrome Beta\User Data", false),
-            ("Google Chrome Dev", BrowserFamily::Chromium, r"Google\Chrome Dev\User Data", false),
-            ("Google Chrome Canary", BrowserFamily::Chromium, r"Google\Chrome SxS\User Data", false),
-            ("Microsoft Edge", BrowserFamily::Chromium, r"Microsoft\Edge\User Data", false),
-            ("Brave Browser", BrowserFamily::Chromium, r"BraveSoftware\Brave-Browser\User Data", false),
-            ("Vivaldi", BrowserFamily::Chromium, r"Vivaldi\User Data", false),
-            ("Opera", BrowserFamily::Chromium, r"Opera Software\Opera Stable", true),
-            ("Opera GX", BrowserFamily::Chromium, r"Opera Software\Opera GX Stable", true),
-            ("Arc", BrowserFamily::Arc, r"Packages\TheBrowserCompany.Arc_ttt1ap7aakyb4\LocalCache\Local\Arc\User Data", false),
-            ("Arc (Standalone)", BrowserFamily::Arc, r"Arc\User Data", false),
-        ];
+        #[cfg(windows)]
+        let (chromium_roots, mozilla_roots) = {
+            let local = std::env::var("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let roaming = std::env::var("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let chromium_candidates: &[(&str, BrowserFamily, &str, bool)] = &[
+                ("Google Chrome", BrowserFamily::Chromium, r"Google\Chrome\User Data", false),
+                ("Google Chrome Beta", BrowserFamily::Chromium, r"Google\Chrome Beta\User Data", false),
+                ("Google Chrome Dev", BrowserFamily::Chromium, r"Google\Chrome Dev\User Data", false),
+                ("Google Chrome Canary", BrowserFamily::Chromium, r"Google\Chrome SxS\User Data", false),
+                ("Microsoft Edge", BrowserFamily::Chromium, r"Microsoft\Edge\User Data", false),
+                ("Brave Browser", BrowserFamily::Chromium, r"BraveSoftware\Brave-Browser\User Data", false),
+                ("Vivaldi", BrowserFamily::Chromium, r"Vivaldi\User Data", false),
+                ("Opera", BrowserFamily::Chromium, r"Opera Software\Opera Stable", true),
+                ("Opera GX", BrowserFamily::Chromium, r"Opera Software\Opera GX Stable", true),
+                ("Arc", BrowserFamily::Arc, r"Packages\TheBrowserCompany.Arc_ttt1ap7aakyb4\LocalCache\Local\Arc\User Data", false),
+                ("Arc (Standalone)", BrowserFamily::Arc, r"Arc\User Data", false),
+            ];
+            let cr: Vec<(&str, BrowserFamily, PathBuf)> = chromium_candidates
+                .iter()
+                .map(|&(name, family, rel, is_roaming)| {
+                    (name, family, if is_roaming { &roaming } else { &local }.join(rel))
+                })
+                .collect();
+            let mozilla_candidates: &[(&str, BrowserFamily, &str)] = &[
+                ("Mozilla Firefox", BrowserFamily::Mozilla, r"Mozilla\Firefox\Profiles"),
+                ("Zen Browser", BrowserFamily::Zen, r"zen\Profiles"),
+                ("LibreWolf", BrowserFamily::Mozilla, r"librewolf\Profiles"),
+                ("Waterfox", BrowserFamily::Mozilla, r"Waterfox\Profiles"),
+            ];
+            let mr: Vec<(&str, BrowserFamily, PathBuf)> = mozilla_candidates
+                .iter()
+                .map(|&(name, family, rel)| (name, family, roaming.join(rel)))
+                .collect();
+            (cr, mr)
+        };
 
-        for &(name, family, rel, is_roaming) in chromium_candidates {
-            let path = if is_roaming { &roaming } else { &local }.join(rel);
+        #[cfg(not(windows))]
+        let (chromium_roots, mozilla_roots) = {
+            let home = std::env::var("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let config = std::env::var("XDG_CONFIG_HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".config"));
+            let cr: Vec<(&str, BrowserFamily, PathBuf)> = vec![
+                ("Google Chrome", BrowserFamily::Chromium, config.join("google-chrome")),
+                ("Google Chrome Beta", BrowserFamily::Chromium, config.join("google-chrome-beta")),
+                ("Chromium", BrowserFamily::Chromium, config.join("chromium")),
+                ("Brave Browser", BrowserFamily::Chromium, config.join("BraveSoftware/Brave-Browser")),
+                ("Microsoft Edge", BrowserFamily::Chromium, config.join("microsoft-edge")),
+                ("Vivaldi", BrowserFamily::Chromium, config.join("vivaldi")),
+                ("Opera", BrowserFamily::Chromium, config.join("opera")),
+            ];
+            let mr: Vec<(&str, BrowserFamily, PathBuf)> = vec![
+                ("Mozilla Firefox", BrowserFamily::Mozilla, home.join(".mozilla/firefox")),
+                ("Zen Browser", BrowserFamily::Zen, home.join(".zen")),
+                ("LibreWolf", BrowserFamily::Mozilla, home.join(".librewolf")),
+                ("Waterfox", BrowserFamily::Mozilla, home.join(".waterfox")),
+            ];
+            (cr, mr)
+        };
+
+        for (name, family, path) in chromium_roots {
             if !path.is_dir() {
                 continue;
             }
@@ -106,15 +153,7 @@ impl BrowserImportService {
             }
         }
 
-        let mozilla_candidates: &[(&str, BrowserFamily, &str)] = &[
-            ("Mozilla Firefox", BrowserFamily::Mozilla, r"Mozilla\Firefox\Profiles"),
-            ("Zen Browser", BrowserFamily::Zen, r"zen\Profiles"),
-            ("LibreWolf", BrowserFamily::Mozilla, r"librewolf\Profiles"),
-            ("Waterfox", BrowserFamily::Mozilla, r"Waterfox\Profiles"),
-        ];
-
-        for &(name, family, rel) in mozilla_candidates {
-            let path = roaming.join(rel);
+        for (name, family, path) in mozilla_roots {
             if !path.is_dir() {
                 continue;
             }

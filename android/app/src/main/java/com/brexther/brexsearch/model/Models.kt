@@ -267,6 +267,11 @@ data class AppSettings(
     val estimatedBytesSaved: Long = 0L,
     val autoCheckUpdates: Boolean = true,
     val dismissedUpdateVersion: String = "",
+    val mcpServerEnabled: Boolean = false,
+    val mcpPort: Int = 9229,
+    val mcpRequireAuth: Boolean = false,
+    val mcpAuthToken: String = "",
+    val remoteDebuggingEnabled: Boolean = false,
     val identity: MemberIdentity = MemberIdentity(),
 )
 

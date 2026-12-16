@@ -22,10 +22,25 @@ pub struct ProfileDataManager {
 impl ProfileDataManager {
     pub fn new(custom_root: Option<PathBuf>) -> Self {
         let root = custom_root.unwrap_or_else(|| {
-            let local = std::env::var("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("."));
-            local.join("BrexSearch")
+            #[cfg(windows)]
+            {
+                let local = std::env::var("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| PathBuf::from("."));
+                return local.join("BrexSearch");
+            }
+            #[cfg(not(windows))]
+            {
+                if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+                    if !xdg.trim().is_empty() {
+                        return PathBuf::from(xdg).join("BrexSearch");
+                    }
+                }
+                let home = std::env::var("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| PathBuf::from("."));
+                home.join(".local").join("share").join("BrexSearch")
+            }
         });
         let _ = fs::create_dir_all(&root);
         let _ = fs::create_dir_all(root.join("Profiles"));

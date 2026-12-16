@@ -413,7 +413,7 @@ impl AppState {
                             if Self::can_open_in_browser(pb) {
                                 self.open_local_path(pb, true);
                             } else {
-                                let _ = std::process::Command::new("explorer.exe").arg(&p).spawn();
+                                super::scripts::open_in_file_manager(pb, false);
                             }
                         }
                     }
@@ -431,8 +431,9 @@ impl AppState {
                         .find(|d| d.id == id)
                         .map(|d| d.destination_path.clone());
                     if let Some(p) = path {
-                        if std::path::Path::new(&p).exists() {
-                            let _ = std::process::Command::new("explorer.exe").arg(&p).spawn();
+                        let pb = std::path::Path::new(&p);
+                        if pb.exists() {
+                            super::scripts::open_in_file_manager(pb, false);
                         }
                     }
                 }
@@ -449,7 +450,7 @@ impl AppState {
                         .find(|d| d.id == id)
                         .map(|d| d.destination_path.clone());
                     if let Some(p) = path {
-                        let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{p}")).spawn();
+                        super::scripts::open_in_file_manager(std::path::Path::new(&p), true);
                     }
                 }
             }
@@ -1964,6 +1965,13 @@ impl AppState {
                     }
                     drop(g);
                     self.persist_settings();
+                    if patch.contains_key("mcpServerEnabled")
+                        || patch.contains_key("mcpPort")
+                        || patch.contains_key("mcpRequireAuth")
+                        || patch.contains_key("mcpAuthToken")
+                    {
+                        self.sync_mcp_server();
+                    }
                     self.emit_layout_sync();
                     self.emit(HostCommand::ApplyDuskAllTabs);
                     self.emit(HostCommand::SyncChromeUi);
@@ -2872,6 +2880,52 @@ impl AppState {
                     msg.get("base64").and_then(|v| v.as_str()),
                 ) {
                     self.save_and_open_dropped_document(name, b64, in_new_tab);
+                }
+            }
+            "regenerate_mcp_token" => {
+                let tok = crate::mcp::generate_mcp_token();
+                {
+                    let mut g = self.inner.write().unwrap();
+                    g.settings.mcp_auth_token = tok;
+                    g.transient_toast = Some("Regenerated local MCP Bearer token.".into());
+                }
+                self.persist_settings();
+                self.sync_mcp_server();
+                self.emit(HostCommand::SyncChromeUi);
+            }
+            "test_mcp_server" => {
+                let (enabled, port, active_port) = {
+                    let g = self.inner.read().unwrap();
+                    (
+                        g.settings.mcp_server_enabled,
+                        g.settings.mcp_port,
+                        g.mcp_listening_port,
+                    )
+                };
+                if !enabled {
+                    self.inner.write().unwrap().transient_toast =
+                        Some("Enable System MCP Server first to test the endpoint.".into());
+                    self.emit(HostCommand::SyncChromeUi);
+                } else if active_port.is_none() {
+                    self.sync_mcp_server();
+                    self.inner.write().unwrap().transient_toast =
+                        Some(format!("Starting System MCP Server on 127.0.0.1:{port}..."));
+                    self.emit(HostCommand::SyncChromeUi);
+                } else {
+                    let p = active_port.unwrap_or(port);
+                    let this = Arc::clone(self);
+                    tokio::spawn(async move {
+                        let url = format!("http://127.0.0.1:{p}/health");
+                        let msg = match reqwest::get(&url).await {
+                            Ok(r) if r.status().is_success() => {
+                                format!("MCP HTTP Server healthy at http://127.0.0.1:{p}/mcp")
+                            }
+                            Ok(r) => format!("MCP Server responded HTTP {}", r.status().as_u16()),
+                            Err(e) => format!("MCP Server probe failed: {e}"),
+                        };
+                        this.inner.write().unwrap().transient_toast = Some(msg);
+                        this.emit(HostCommand::SyncChromeUi);
+                    });
                 }
             }
             "quit_confirmed" => {

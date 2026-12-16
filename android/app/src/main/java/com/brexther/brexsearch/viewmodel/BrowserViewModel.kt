@@ -4,7 +4,11 @@ import android.app.Application
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Environment
+import android.os.Process
+import android.os.StatFs
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import androidx.lifecycle.AndroidViewModel
@@ -17,6 +21,8 @@ import com.brexther.brexsearch.core.AutotypeEngine
 import com.brexther.brexsearch.core.BlockVerdict
 import com.brexther.brexsearch.core.ClickTrackerStripper
 import com.brexther.brexsearch.core.DocumentEngine
+import com.brexther.brexsearch.core.McpBrowserBridge
+import com.brexther.brexsearch.core.McpHttpServer
 import com.brexther.brexsearch.core.ParsedLocalDocument
 import com.brexther.brexsearch.core.ReleaseUpdateInfo
 import com.brexther.brexsearch.core.UpdateState
@@ -51,6 +57,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.File
 import java.util.UUID
 
@@ -94,6 +105,10 @@ data class BrowserUiState(
     val keySaveStatus: Map<AiProviderKind, Boolean> = emptyMap(),
     val keyTestOutput: String = "",
     val updateState: UpdateState = UpdateState.Idle,
+    val mcpListeningPort: Int? = null,
+    val mcpError: String? = null,
+    val mcpRequestCount: Long = 0L,
+    val mcpTestOutput: String = "",
     val toastMessage: String? = null,
 ) {
     val activeSpace: BrowserSpace
@@ -120,9 +135,225 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var suggestJob: Job? = null
     private var updateJob: Job? = null
 
+    @Volatile
+    private var webJsEvaluator: (suspend (paneKey: String, script: String) -> Result<String>)? = null
+
+    @Volatile
+    private var webPageReader: (suspend (paneKey: String) -> Triple<String, String, String>?)? = null
+
+    private val mcpBridge = object : McpBrowserBridge {
+        override fun appVersion(): String = currentAppVersion
+        override fun processId(): Int = Process.myPid()
+        override fun getSettings(): AppSettings = _uiState.value.workspace.settings
+        override fun getSpaces(): List<BrowserSpace> = _uiState.value.workspace.spaces
+        override fun getTabs(): List<BrowserTab> = _uiState.value.workspace.tabs
+        override fun activeSpaceId(): String = _uiState.value.activeSpace.id
+        override fun activeTabId(): String? = _uiState.value.activeTab.id
+
+        override fun openTab(url: String, spaceId: String?, activate: Boolean): BrowserTab {
+            val s = getSettings()
+            val normalized = UrlClassifier.resolveNavigationTarget(
+                rawInput = url,
+                engine = s.defaultSearchEngine,
+                customTemplate = s.customSearchTemplate,
+                httpsFirst = s.httpsFirst,
+                stripTrackers = s.stripClickTrackers,
+            )
+            val targetSpace = _uiState.value.workspace.spaces.find { it.id == spaceId } ?: _uiState.value.activeSpace
+            val tab = BrowserTab(
+                id = "tab-${UUID.randomUUID().toString().take(8)}",
+                spaceId = targetSpace.id,
+                title = UrlClassifier.extractHost(normalized).ifBlank { "Agent Tab" },
+                url = normalized,
+                isPrivate = targetSpace.isPrivate,
+                isLoading = !normalized.startsWith("brex://"),
+                progress = if (normalized.startsWith("brex://")) 100 else 15,
+            )
+            updateWorkspace { ws ->
+                ws.copy(
+                    tabs = ws.tabs + tab,
+                    activeSpaceId = if (activate) targetSpace.id else ws.activeSpaceId,
+                    activeTabId = if (activate) tab.id else ws.activeTabId,
+                )
+            }
+            return tab
+        }
+
+        override fun navigateTab(tabId: String?, url: String): Result<BrowserTab> {
+            val s = getSettings()
+            val normalized = UrlClassifier.resolveNavigationTarget(
+                rawInput = url,
+                engine = s.defaultSearchEngine,
+                customTemplate = s.customSearchTemplate,
+                httpsFirst = s.httpsFirst,
+                stripTrackers = s.stripClickTrackers,
+            )
+            val tid = tabId ?: activeTabId() ?: return Result.failure(IllegalStateException("No active tab"))
+            val found = _uiState.value.workspace.tabs.find { it.id == tid && !it.isPrivate }
+                ?: return Result.failure(IllegalStateException("Non-private tab not found"))
+            val updated = found.copy(
+                url = normalized,
+                title = UrlClassifier.extractHost(normalized).ifBlank { "Loading…" },
+                isSleeping = false,
+                blockedCount = 0,
+                isLoading = !normalized.startsWith("brex://"),
+                progress = if (normalized.startsWith("brex://")) 100 else 15,
+                lastActiveAt = System.currentTimeMillis(),
+            )
+            updateWorkspace { ws ->
+                ws.copy(tabs = ws.tabs.map { if (it.id == tid) updated else it })
+            }
+            return Result.success(updated)
+        }
+
+        override fun closeTab(tabId: String): Boolean {
+            val exists = _uiState.value.workspace.tabs.any { it.id == tabId && !it.isPrivate }
+            if (!exists) return false
+            this@BrowserViewModel.closeTab(tabId)
+            return true
+        }
+
+        override suspend fun readPage(tabId: String?): Result<JsonObject> {
+            val tid = tabId ?: activeTabId() ?: return Result.failure(IllegalStateException("No active tab"))
+            val tab = _uiState.value.workspace.tabs.find { it.id == tid && !it.isPrivate }
+                ?: return Result.failure(IllegalStateException("Non-private tab not found"))
+            val reader = webPageReader
+            val snap = reader?.invoke("${tid}_main")
+            return if (snap != null) {
+                Result.success(buildJsonObject {
+                    put("tabId", tid)
+                    put("title", snap.first.ifBlank { tab.title })
+                    put("url", snap.second.ifBlank { tab.url })
+                    put("text", snap.third.take(30_000))
+                })
+            } else {
+                Result.success(buildJsonObject {
+                    put("tabId", tid)
+                    put("title", tab.title)
+                    put("url", tab.url)
+                    put("text", _uiState.value.lastExtractedBody.take(30_000))
+                })
+            }
+        }
+
+        override suspend fun executeJs(tabId: String?, script: String): Result<String> {
+            val tid = tabId ?: activeTabId() ?: return Result.failure(IllegalStateException("No active tab"))
+            val exists = _uiState.value.workspace.tabs.any { it.id == tid && !it.isPrivate }
+            if (!exists) return Result.failure(IllegalStateException("Non-private tab not found"))
+            val evaluator = webJsEvaluator
+                ?: return Result.failure(IllegalStateException("Active WebView host not attached (open foreground tab UI first)."))
+            return evaluator("${tid}_main", script)
+        }
+
+        override fun systemEnvironment(): JsonObject {
+            val batteryPct = runCatching {
+                val bm = app.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            }.getOrDefault(-1)
+            val stat = runCatching { StatFs(app.filesDir.absolutePath) }.getOrNull()
+            return buildJsonObject {
+                put("platform", "android")
+                put("sdkInt", Build.VERSION.SDK_INT)
+                put("release", Build.VERSION.RELEASE ?: "")
+                put("manufacturer", Build.MANUFACTURER ?: "")
+                put("model", Build.MODEL ?: "")
+                put("supportedAbis", buildJsonArray { Build.SUPPORTED_ABIS.forEach { add(it) } })
+                put("cpuCores", Runtime.getRuntime().availableProcessors())
+                put("batteryPercent", batteryPct)
+                put("availableStorageBytes", stat?.availableBytes ?: 0L)
+                put("packageName", app.packageName)
+                put("pid", Process.myPid())
+                put("version", currentAppVersion)
+            }
+        }
+    }
+
+    private val mcpServer = McpHttpServer(mcpBridge) { port, err, reqDelta ->
+        _uiState.update { st ->
+            st.copy(
+                mcpListeningPort = port,
+                mcpError = err,
+                mcpRequestCount = st.mcpRequestCount + reqDelta,
+            )
+        }
+    }
+
     init {
         if (_uiState.value.workspace.settings.autoCheckUpdates) {
             checkForUpdates(userInitiated = false)
+        }
+        syncMcpServer()
+    }
+
+    override fun onCleared() {
+        mcpServer.stop()
+        super.onCleared()
+    }
+
+    fun attachWebHost(
+        evaluator: suspend (paneKey: String, script: String) -> Result<String>,
+        reader: suspend (paneKey: String) -> Triple<String, String, String>?,
+    ) {
+        webJsEvaluator = evaluator
+        webPageReader = reader
+    }
+
+    fun detachWebHost() {
+        webJsEvaluator = null
+        webPageReader = null
+    }
+
+    fun syncMcpServer() {
+        val s = _uiState.value.workspace.settings
+        if (s.mcpServerEnabled) {
+            if (s.mcpAuthToken.isBlank()) {
+                val tok = McpHttpServer.generateToken()
+                updateWorkspace { ws ->
+                    ws.copy(settings = ws.settings.copy(mcpAuthToken = tok))
+                }
+            }
+            mcpServer.start(viewModelScope, s.mcpPort)
+        } else {
+            mcpServer.stop()
+        }
+    }
+
+    fun setMcpServerEnabled(enabled: Boolean) {
+        updateSettings { it.copy(mcpServerEnabled = enabled) }
+        syncMcpServer()
+    }
+
+    fun updateMcpPort(port: Int) {
+        val clamped = port.coerceIn(1024, 65535)
+        updateSettings { it.copy(mcpPort = clamped) }
+        if (_uiState.value.workspace.settings.mcpServerEnabled) {
+            syncMcpServer()
+        }
+    }
+
+    fun regenerateMcpToken() {
+        val tok = McpHttpServer.generateToken()
+        updateSettings { it.copy(mcpAuthToken = tok) }
+        showToast("Generated new MCP Bearer token")
+    }
+
+    fun testMcpServer() {
+        val port = _uiState.value.mcpListeningPort
+        if (port == null) {
+            _uiState.update { it.copy(mcpTestOutput = "MCP server is stopped. Enable it first.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val conn = java.net.URL("http://127.0.0.1:$port/health").openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 2500
+                conn.readTimeout = 2500
+                val code = conn.responseCode
+                val body = conn.inputStream.bufferedReader().readText()
+                conn.disconnect()
+                "HTTP $code healthy on 127.0.0.1:$port (${body.length} bytes)"
+            }.getOrElse { "Health check failed: ${it.message}" }
+            _uiState.update { it.copy(mcpTestOutput = res) }
         }
     }
 

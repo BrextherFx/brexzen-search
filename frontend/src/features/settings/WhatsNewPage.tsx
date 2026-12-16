@@ -9,8 +9,20 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>
-            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.48'}
+            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.49'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>System MCP Server, Remote Debugging &amp; Linux Desktop Edition (v1.0.49)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Added a built-in Model Context Protocol (<code>2024-11-05</code>) System Server and Remote Debugging suite across
+            Windows (CEF &amp; WebView2), Linux (GTK3 + WebKitGTK), and Android (Compose + WebView). Connect Antigravity,
+            Claude Desktop, Cursor, or VS Code via loopback HTTP/SSE (<code>http://127.0.0.1:9229/mcp</code>) or{' '}
+            <code>--mcp-stdio</code>, inspect live Chromium CDP / WebKit Inspector / Android ADB DevTools, evaluate JS,
+            automate DOM actions, read Office/PDF/Excel documents, and run Linux builds natively via{' '}
+            <code>scripts/build-linux.sh</code>.
+          </p>
         </div>
 
         <div className="card-section">

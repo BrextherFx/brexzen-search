@@ -11,14 +11,29 @@ use super::{
 };
 
 fn default_downloads_folder() -> String {
+    #[cfg(windows)]
     if let Ok(profile) = std::env::var("USERPROFILE") {
-        PathBuf::from(profile)
+        return PathBuf::from(profile)
             .join("Downloads")
             .to_string_lossy()
-            .into_owned()
-    } else {
-        "Downloads".to_string()
+            .into_owned();
     }
+    #[cfg(not(windows))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DOWNLOAD_DIR") {
+            let trimmed = xdg.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home)
+                .join("Downloads")
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    "Downloads".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,13 +242,19 @@ pub struct AppSettings {
     pub swipe_back_closes_link_tab: bool,
     pub show_hovered_link_bubble: bool,
 
-    // Developer
+    // Developer & System MCP / Remote Debugging
     pub developer_mode_local_sites: bool,
     pub developer_mode_hosts: Vec<String>,
     pub cache_disabled_hosts: Vec<String>,
     pub coding_agents_enabled: bool,
     pub test_bench_enabled: bool,
     pub opt_in_email_status: Option<String>,
+    pub mcp_server_enabled: bool,
+    pub mcp_port: u16,
+    pub mcp_require_auth: bool,
+    pub mcp_auth_token: String,
+    pub remote_debugging_enabled: bool,
+    pub remote_debugging_port: u16,
 
     // Member ID & Onboarding Persona
     pub member_first_name: String,
@@ -440,6 +461,12 @@ impl Default for AppSettings {
             coding_agents_enabled: false,
             test_bench_enabled: false,
             opt_in_email_status: None,
+            mcp_server_enabled: false,
+            mcp_port: 9229,
+            mcp_require_auth: false,
+            mcp_auth_token: String::new(),
+            remote_debugging_enabled: false,
+            remote_debugging_port: 9222,
             member_first_name: String::new(),
             member_age: String::new(),
             member_role: String::new(),

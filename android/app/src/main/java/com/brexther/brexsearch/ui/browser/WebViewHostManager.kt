@@ -15,6 +15,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import com.brexther.brexsearch.core.BlockVerdict
 import com.brexther.brexsearch.core.ClickTrackerStripper
 import com.brexther.brexsearch.core.ShieldEngine
@@ -282,6 +284,59 @@ class WebViewHostManager(
 
     fun findNext(paneKey: String, forward: Boolean) {
         pool[paneKey]?.findNext(forward)
+    }
+
+    fun setRemoteDebuggingEnabled(enabled: Boolean) {
+        mainHandler.post {
+            runCatching { WebView.setWebContentsDebuggingEnabled(enabled) }
+        }
+    }
+
+    suspend fun evaluateJs(paneKey: String, script: String): Result<String> {
+        val deferred = CompletableDeferred<Result<String>>()
+        mainHandler.post {
+            val wv = pool[paneKey]
+            if (wv == null) {
+                deferred.complete(Result.failure(IllegalStateException("WebView pane '$paneKey' is not loaded.")))
+                return@post
+            }
+            val quoted = JSONObject.quote(script)
+            val wrapped = "(function(){try{var r=(0,eval)($quoted);return JSON.stringify(r===undefined?null:r);}catch(e){return JSON.stringify({__brexEvalErr:String(e)});}})()"
+            wv.evaluateJavascript(wrapped) { rawJson ->
+                val decoded = runCatching {
+                    if (rawJson != null && rawJson.startsWith("\"")) {
+                        JSONObject("{\"v\":$rawJson}").getString("v")
+                    } else {
+                        rawJson ?: "null"
+                    }
+                }.getOrElse { rawJson ?: "null" }
+                val errMsg = runCatching {
+                    JSONObject(decoded).optString("__brexEvalErr").takeIf { it.isNotEmpty() }
+                }.getOrNull()
+                if (errMsg != null) {
+                    deferred.complete(Result.failure(IllegalStateException(errMsg)))
+                } else {
+                    deferred.complete(Result.success(decoded))
+                }
+            }
+        }
+        return withTimeoutOrNull(8_000L) { deferred.await() }
+            ?: Result.failure(IllegalStateException("Timed out executing JavaScript in WebView."))
+    }
+
+    suspend fun extractPageSnapshot(paneKey: String): Triple<String, String, String>? {
+        val deferred = CompletableDeferred<Triple<String, String, String>?>()
+        mainHandler.post {
+            val wv = pool[paneKey]
+            if (wv == null) {
+                deferred.complete(null)
+                return@post
+            }
+            extractPageContent(paneKey) { title, url, body ->
+                deferred.complete(Triple(title, url, body))
+            }
+        }
+        return withTimeoutOrNull(6_000L) { deferred.await() }
     }
 
     fun extractPageContent(paneKey: String, onResult: (title: String, url: String, body: String) -> Unit) {

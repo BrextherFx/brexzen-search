@@ -164,8 +164,21 @@ class MainActivity : FragmentActivity() {
                 vm.clearToast()
             }
 
+            LaunchedEffect(state.workspace.settings.remoteDebuggingEnabled) {
+                webHost.setRemoteDebuggingEnabled(
+                    BuildConfig.DEBUG || state.workspace.settings.remoteDebuggingEnabled,
+                )
+            }
+
             DisposableEffect(Unit) {
-                onDispose { webHost.detachActivityContexts() }
+                vm.attachWebHost(
+                    evaluator = { paneKey, script -> webHost.evaluateJs(paneKey, script) },
+                    reader = { paneKey -> webHost.extractPageSnapshot(paneKey) },
+                )
+                onDispose {
+                    vm.detachWebHost()
+                    webHost.detachActivityContexts()
+                }
             }
 
             BrexSearchTheme(

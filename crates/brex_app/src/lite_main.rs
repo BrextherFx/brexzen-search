@@ -46,6 +46,10 @@ fn main() {
     enable_per_monitor_v2_dpi();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--mcp-stdio") {
+        BrexzenSearch::mcp::run_mcp_stdio_bridge(&args);
+        return;
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -71,6 +75,25 @@ fn main() {
         .find_map(|a| a.strip_prefix("--smoke-data-dir="))
         .map(PathBuf::from);
     let app = AppState::initialize(smoke_data_dir);
+    let cli_debug_port = args
+        .iter()
+        .find_map(|a| {
+            a.strip_prefix("--remote-debugging-port=")
+                .or_else(|| a.strip_prefix("--smoke-debug-port="))
+        })
+        .and_then(|v| v.parse::<u16>().ok())
+        .filter(|&p| p >= 1024);
+    let active_debug_port = cli_debug_port.or_else(|| {
+        let g = app.inner.read().unwrap();
+        if g.settings.remote_debugging_enabled {
+            Some(g.settings.remote_debugging_port.clamp(1024, 65535))
+        } else {
+            None
+        }
+    });
+    if let Some(p) = active_debug_port {
+        app.inner.write().unwrap().remote_debug_active_port = Some(p);
+    }
     if !has_smoke {
         if let Ok(exe) = std::env::current_exe() {
             let _ = ProtocolRegistrationService::ensure_user_capabilities_registered(
@@ -330,6 +353,7 @@ fn main() {
             app_agent_count.emit(HostCommand::SyncChromeUi);
         }),
     );
+    app.sync_mcp_server();
 
     let app_hotkey = Arc::clone(&app);
     let hotkey_svc = GlobalHotKeyService::new(move |id| {
@@ -434,6 +458,7 @@ fn main() {
 
     run_message_loop();
 
+    app.stop_mcp_server();
     drop(_single_pipe);
     drop(_agent_pipe);
     if let Some(h_rc) = host_slot.borrow_mut().take() {

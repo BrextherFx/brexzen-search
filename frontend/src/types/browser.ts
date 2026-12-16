@@ -177,6 +177,12 @@ export interface AppSettings {
   showHoveredLinkBubble: boolean;
   developerModeLocalSites: boolean;
   codingAgentsEnabled: boolean;
+  mcpServerEnabled?: boolean;
+  mcpPort?: number;
+  mcpRequireAuth?: boolean;
+  mcpAuthToken?: string;
+  remoteDebuggingEnabled?: boolean;
+  remoteDebuggingPort?: number;
   memberFirstName?: string;
   memberAge?: string;
   memberRole?: string;
@@ -560,6 +566,15 @@ export interface BrowserStateSnapshot {
   isMaximized: boolean;
   syncStatus: { lastSynced?: string | null; lastError?: string | null; otherDevices: string[] };
   recentTabOrder: string[];
+  mcpRuntime?: {
+    listeningPort?: number | null;
+    error?: string | null;
+    requestCount?: number;
+    remoteDebugActivePort?: number | null;
+    remoteDebugEngine?: string;
+    executablePath?: string;
+    os?: string;
+  };
 }
 
 export interface OmniboxResult {

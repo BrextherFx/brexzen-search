@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.brexzensearch.Browser</id>
+  <name>Brexzen Search</name>
+  <summary>Spatial, private desktop browser powered by Rust, WebKitGTK &amp; React</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Brexzen Search combines persistent spatial workspaces, live Split View browsing, built-in ad &amp; tracker blocking,
+      offline PDF/Word/Markdown/Excel Document Studio, AI page sidecar, and a local Coding Agent Unix-socket bridge
+      in a compact native Linux binary backed by WebKit2GTK and GTK3.
+    </p>
+  </description>
+  <launchable type="desktop-id">brexzen-search.desktop</launchable>
+  <provides>
+    <binary>brexzen-search</binary>
+  </provides>
+  <url type="homepage">https://github.com/BrextherFx/brexzen-search</url>
+  <content_rating type="oars-1.1" />
+</component>

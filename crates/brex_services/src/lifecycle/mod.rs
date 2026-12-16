@@ -300,36 +300,11 @@ impl UpdateChecker {
                     checksums_url = Some(dl.to_string());
                     continue;
                 }
-                let is_lite = low.contains("lite");
-                let prio = if prefer_lite {
-                    if low.ends_with(".exe") && low.contains("setup") && is_lite {
-                        6
-                    } else if low.ends_with(".zip") && is_lite && low.contains("win") {
-                        5
-                    } else if low.ends_with(".exe") && is_lite {
-                        4
-                    } else if low.ends_with(".exe") && low.contains("setup") {
-                        3
-                    } else if low.ends_with(".zip") && low.contains("win") {
-                        2
-                    } else {
-                        0
-                    }
-                } else if low.ends_with(".exe") && low.contains("setup") && !is_lite {
-                    6
-                } else if low.ends_with(".exe") && !is_lite {
-                    5
-                } else if low.ends_with(".zip") && low.contains("win") && !is_lite {
-                    4
-                } else if low.ends_with(".exe") && low.contains("setup") {
-                    3
-                } else if low.ends_with(".zip") && low.contains("win") {
-                    2
-                } else if low.ends_with(".zip") {
-                    1
-                } else {
-                    0
-                };
+                let prio = Self::score_asset_for_os(
+                    &low,
+                    if cfg!(target_os = "linux") { "linux" } else { "windows" },
+                    prefer_lite,
+                );
                 if prio > best_priority {
                     best_priority = prio;
                     download_url = Some(dl.to_string());
@@ -507,6 +482,53 @@ impl UpdateChecker {
         Ok(out_path)
     }
 
+    pub fn score_asset_for_os(low: &str, target_os: &str, prefer_lite: bool) -> u8 {
+        if target_os == "linux" {
+            if low.ends_with(".appimage") {
+                6
+            } else if low.ends_with(".deb") && low.contains("amd64") {
+                5
+            } else if low.ends_with(".deb") {
+                4
+            } else if low.ends_with(".tar.gz") && low.contains("linux") {
+                3
+            } else {
+                0
+            }
+        } else {
+            let is_lite = low.contains("lite");
+            if prefer_lite {
+                if low.ends_with(".exe") && low.contains("setup") && is_lite {
+                    6
+                } else if low.ends_with(".zip") && is_lite && low.contains("win") {
+                    5
+                } else if low.ends_with(".exe") && is_lite {
+                    4
+                } else if low.ends_with(".exe") && low.contains("setup") {
+                    3
+                } else if low.ends_with(".zip") && low.contains("win") {
+                    2
+                } else {
+                    0
+                }
+            } else if low.ends_with(".exe") && low.contains("setup") && !is_lite {
+                6
+            } else if low.ends_with(".exe") && !is_lite {
+                5
+            } else if low.ends_with(".zip") && low.contains("win") && !is_lite {
+                4
+            } else if low.ends_with(".exe") && low.contains("setup") {
+                3
+            } else if low.ends_with(".zip") && low.contains("win") {
+                2
+            } else if low.ends_with(".zip") {
+                1
+            } else {
+                0
+            }
+        }
+    }
+
     pub fn compare_versions(a: &str, b: &str) -> i32 {
         let parse = |s: &str| -> Vec<u32> {
             s.trim()
@@ -535,5 +557,20 @@ impl UpdateChecker {
             }
         }
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateChecker;
+
+    #[test]
+    fn linux_release_asset_scoring_prefers_appimage_then_deb_then_tarball() {
+        let appimg = UpdateChecker::score_asset_for_os("brexzensearch-1.0.48-x86_64.appimage", "linux", false);
+        let deb_amd64 = UpdateChecker::score_asset_for_os("brexzensearch-1.0.48-amd64.deb", "linux", false);
+        let tar = UpdateChecker::score_asset_for_os("brexzensearch-1.0.48-linux-x64.tar.gz", "linux", false);
+        let win_exe = UpdateChecker::score_asset_for_os("brexzensearchsetup-1.0.48-win-x64.exe", "linux", false);
+        assert!(appimg > deb_amd64 && deb_amd64 > tar);
+        assert_eq!(win_exe, 0);
     }
 }

@@ -4,13 +4,14 @@
 
 # Brexzen Search
 
-**Fast, spatial Windows & Android browser powered by Rust, Chromium / WebView2, React, and Jetpack Compose.**
+**Fast, spatial Windows, Linux & Android browser powered by Rust, Chromium / WebView2 / WebKitGTK, React, and Jetpack Compose — with built-in MCP Server & Remote Debugging.**
 
 <p>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Release-v1.0.48-3b74e8?style=flat-square&logo=github" alt="Release v1.0.48" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Windows_Lite-4.80_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.80 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Windows_Chromium-128.73_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 128.73 MB" /></a>
-  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48"><img src="https://img.shields.io/badge/Android_APK-2.23_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.23 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.49"><img src="https://img.shields.io/badge/Release-v1.0.49-3b74e8?style=flat-square&logo=github" alt="Release v1.0.49" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.49"><img src="https://img.shields.io/badge/Windows_Lite-4.83_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.83 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.49"><img src="https://img.shields.io/badge/Windows_Chromium-128.75_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 128.75 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.49"><img src="https://img.shields.io/badge/Linux-GTK3_%2B_WebKitGTK-fcc624?style=flat-square&logo=linux&logoColor=black" alt="Linux GTK3 + WebKitGTK" /></a>
+  <a href="https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.49"><img src="https://img.shields.io/badge/Android_APK-2.28_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 2.28 MB" /></a>
   <img src="https://img.shields.io/badge/Stack-Rust_%2B_React_%2B_Compose-18181b?style=flat-square" alt="Rust + React + Jetpack Compose" />
 </p>
 
@@ -18,7 +19,7 @@
   <a href="#download">Download</a> ·
   <a href="#visual-tour">Visual Tour</a> ·
   <a href="#features">Features</a> ·
-  <a href="#whats-new-in-v1048">What's New</a> ·
+  <a href="#whats-new-in-v1049">What's New</a> ·
   <a href="#size--performance-engineering">Size Optimization</a> ·
   <a href="#build-from-source">Build from Source</a>
 </p>
@@ -38,13 +39,14 @@
 
 ## Download
 
-All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.48 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.48) page.
+All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**Brexzen Search v1.0.49 Release**](https://github.com/BrextherFx/brexzen-search/releases/tag/v1.0.49) page.
 
 | Edition | Platform & Engine | Installer / APK | Portable ZIP | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.48-win-x64.exe` (**4.80 MB**) | `BrexzenSearchLite-1.0.48-win-x64-portable.zip` (**2.92 MB**) | Fast zero-button desktop install (`6.08 MB` exe) |
-| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.48-win-x64.exe` (**128.73 MB**) | `BrexzenSearch-1.0.48-win-x64-portable.zip` (**176.40 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
-| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.48.apk` (**2.23 MB**) | — | Mobile browsing, Shield, Documents & Excel formula engine |
+| **Brexzen Search Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexzenSearchLiteSetup-1.0.49-win-x64.exe` (**4.83 MB**) | `BrexzenSearchLite-1.0.49-win-x64-portable.zip` (**2.98 MB**) | Fast zero-button desktop install (`6.20 MB` exe) |
+| **Brexzen Search Standalone** | Windows 10/11 x64 · Bundled Chromium (CEF) | `BrexzenSearchSetup-1.0.49-win-x64.exe` (**128.75 MB**) | `BrexzenSearch-1.0.49-win-x64-portable.zip` (**176.44 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
+| **Brexzen Search Linux** | Linux x86\_64 / ARM64 · GTK3 + WebKit2GTK (`4.1` / `4.0`) | Build `.deb` / `.AppImage` via [`scripts/build-linux.sh`](scripts/build-linux.sh) | Portable `.tar.gz` via [`scripts/build-linux.sh`](scripts/build-linux.sh) | Native X11/Wayland Linux desktop with XDG integration & MCP |
+| **Brexzen Search Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexzenSearch-Android-1.0.49.apk` (**2.28 MB**) | — | Mobile browsing, Shield, Documents, Excel, MCP & ADB DevTools |
 
 ---
 
@@ -79,14 +81,16 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 ---
 
-## What's New in v1.0.48
+## What's New in v1.0.49
 
-- **Complete Excel Formula Engine & Workbench (`excel_eval.rs`, `ExcelFormulaEngine.kt`, `DocumentViewerPage.tsx`, `DocumentReaderOverlay.kt`):** Added a pure-Rust (`brex_core::excel_eval`) and pure-Kotlin (`ExcelFormulaEngine`) Excel formula tokenizer, recursive-descent AST evaluator, and 80+ function catalog spanning Math & Trig (`SUM`, `SUMIF`, `SUMIFS`, `SUMPRODUCT`, `ROUND`, `ABS`, `SQRT`, `POWER`, `MOD`), Statistical (`AVERAGE`, `AVERAGEIF`, `COUNT`, `COUNTA`, `COUNTIF`, `MIN`, `MAX`, `MEDIAN`, `STDEV.S`, `VAR.S`), Logical (`IF`, `IFS`, `AND`, `OR`, `NOT`, `XOR`, `IFERROR`, `IFNA`), Lookup & Reference (`VLOOKUP`, `HLOOKUP`, `XLOOKUP`, `INDEX`, `MATCH`, `CHOOSE`, `ROW`, `COLUMN`), Text (`CONCAT`, `TEXTJOIN`, `LEFT`, `RIGHT`, `MID`, `LEN`, `LOWER`, `UPPER`, `PROPER`, `TRIM`, `FIND`, `SEARCH`, `SUBSTITUTE`, `VALUE`), Date & Time (`TODAY`, `NOW`, `DATE`, `YEAR`, `MONTH`, `DAY`, `DAYS`), Financial (`PMT`, `FV`, `PV`, `NPV`), and Information functions. Automatically computes uncached `<f>` worksheet cells, includes a live Name Box + `fx` Formula Bar with instant evaluation over native IPC, **Show fx** cell toggle, searchable Functions explorer drawer, and column Quick-Stats footer (`Count`, `Sum`, `Average`, `Min`, `Max`, `Formulas`).
-- **Universal Document Studio (`documents.rs`, `docs.rs`, `DocumentEngine.kt`):** Open PDFs (`Visual PDF` + `Reader Text` toggle & Android `PdfRenderer`), Word (`.docx`, `.doc`, `.odt`, `.rtf`), Excel/Sheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.csv`, `.tsv`), PowerPoint (`.pptx`, `.ppt`, `.odp`), EPUB eBooks, Markdown, JSON, XML, and source files directly in browser tabs or side-by-side Split View panes, with drag-and-drop staging and Ask AI context sync.
-- **Component-Driven UI Redesign with `unslop` & UI Bug Fixes:** Refactored desktop (`frontend/src/components/ui/UiPrimitives.tsx`) and Android (`BrexUiComponents.kt`) screens onto shared reusable UI primitives guided by [`unslop`](https://github.com/heydamir/unslop) (by `@heydamir`, CC BY 4.0) — Graphite/Ink surfaces, hairline borders, single accent per screen, weight cap (`400–600`), `tabular-nums` alignment, and sentence case hierarchy. Fixed Member ID compact action-button wrapping in `Settings > General`, fixed `Model Override` placeholder clipping in Settings & AI Side Panel, cleaned Decks Studio & Split View empty panes, and removed emoji placeholders from Android navigation/spaces.
+- **Built-in System MCP Server (`mcp.rs`, `McpHttpServer.kt`, `SettingsPage.tsx`):** Added full Model Context Protocol (`2024-11-05`) servers on Windows, Linux, and Android so external AI tools (Antigravity, Claude Desktop, Cursor, VS Code) can connect via localhost Streamable HTTP/SSE (`http://127.0.0.1:9229/mcp`), Desktop `--mcp-stdio` proxy/standalone mode, or Android USB `adb forward tcp:9229 tcp:9229`. Includes 16 Desktop tools and 9 Android tools (`browser_list_tabs`, `browser_open_tab`, `browser_navigate`, `browser_close_tab`, `browser_read_page`, `browser_execute_js`, `browser_click`/`browser_type`/`browser_wait_for`, `browser_shield_stats`, `browser_read_document`, `browser_search_bookmarks_history`, `browser_get_debug_info`, `system_get_environment`), loopback Origin checking, and optional Bearer token rotation.
+- **Cross-Platform Remote Debugging System (`lib.rs`, `webview_lite.rs`, `linux_main.rs`, `WebViewHostManager.kt`):** Unified live DevTools & remote debugging controls in Settings (`Developer & MCP` on Desktop and `System MCP & Remote Debugging` on Android) — enabling Chrome DevTools Protocol (`http://127.0.0.1:9222/json/list`) on Windows Standalone CEF & Windows Lite WebView2, `WEBKIT_INSPECTOR_HTTP_SERVER` on Linux WebKitGTK, and `WebView.setWebContentsDebuggingEnabled` (`chrome://inspect/#devices` + PID ADB socket) on Android.
+- **Native Linux Desktop Edition (`linux_gtk/`, `linux_main.rs`, `brex_win` Unix adapters, `scripts/build-linux.sh`):** Added dynamic `dlopen` GTK3 + WebKit2GTK (`4.1` with `4.0` LTS fallback) host with embedded `brex://app` custom URI scheme, isolated normal/ephemeral Private `WebKitWebContext`s, `BRXV1` encrypted `.vault_key` secret storage, Unix domain sockets (`peer_cred()` PID + SHA-256 verification), XDG paths & `.desktop` browser registration, `/sys/class/power_supply` battery awareness, and `.tar.gz`/`.deb`/`.AppImage` packaging.
 
 <details>
-<summary><strong>Previous Releases: v1.0.46, v1.0.45, v1.0.44, v1.0.43, v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+<summary><strong>Previous Releases: v1.0.48, v1.0.46, v1.0.45, v1.0.44, v1.0.43, v1.0.42, v1.0.41, v1.0.40 &amp; v1.0.39 Changelogs</strong></summary>
+
+### v1.0.48 — Excel Formula Engine, Document Studio & Component UI Redesign
 
 ### v1.0.46 — Zero-Button Auto-Installing Windows Setup & Minimal In-App Onboarding
 - Simplified Windows installers (`BrexzenSearchSetup`, `BrexzenSearchLiteSetup`) to zero-button auto-installing windows with automatic Desktop shortcut creation and refreshed `WelcomeModal.tsx`.
@@ -142,11 +146,11 @@ All verified installers, portable archives, Android APK builds, and SHA-256 chec
 
 Brexzen Search pairs a ~4.80 MB **Windows Lite** WebView2 setup with Rust LTO symbol stripping, single-locale CEF staging, React code-splitting (`app.js`: `311.99 KB` / `95.64 KB` gzip), and Android R8 shrinking:
 
-| Artifact (`v1.0.48`) | Unpacked / Binary Size | Installer / Package Size |
+| Artifact (`v1.0.49`) | Unpacked / Binary Size | Installer / Package Size |
 | :--- | ---: | ---: |
-| **Windows Lite (`BrexzenSearchLite`)** | **6.08 MB** (`6,370,304` B) `.exe` | **4.80 MB** Setup / **2.92 MB** ZIP |
-| **Windows Standalone CEF (`BrexzenSearch`)** | **4.02 MB** `.exe` + **6.75 MB** `.dll` | **128.73 MB** Setup / **176.40 MB** ZIP |
-| **Android Release APK (`BrexzenSearch-Android`)** | **2.23 MB** (`2,339,594` B) signed APK | — |
+| **Windows Lite (`BrexzenSearchLite`)** | **6.20 MB** (`6,500,352` B) `.exe` | **4.83 MB** Setup / **2.98 MB** ZIP |
+| **Windows Standalone CEF (`BrexzenSearch`)** | **4.02 MB** `.exe` + **6.88 MB** `.dll` | **128.75 MB** Setup / **176.44 MB** ZIP |
+| **Android Release APK (`BrexzenSearch-Android`)** | **2.28 MB** (`2,388,746` B) signed APK | — |
 
 ---
 
@@ -177,11 +181,23 @@ cd android
 
 APKs output to `android\app\build\outputs\apk\debug\app-debug.apk` and `android\app\build\outputs\apk\release\app-release.apk`.
 
+### Linux Desktop (`BrexzenSearchLinux` — GTK3 + WebKitGTK)
+Prerequisites: Rust (`rustc`), Node.js & npm, `pkg-config`, OpenSSL dev headers (`libssl-dev`), and GTK3 / WebKit2GTK runtime libraries (`libgtk-3-0`, `libwebkit2gtk-4.1-0` or `4.0-37`). No compile-time WebKit `-dev` headers are required.
+
+```bash
+chmod +x scripts/build-linux.sh
+./scripts/build-linux.sh
+```
+
+See [docs/LINUX.md](docs/LINUX.md) for distro setup, packaging (`.deb`, `.tar.gz`, `.AppImage`), and troubleshooting.
+
 ---
 
 ## Documentation
 
 - [Architecture Overview](docs/ARCHITECTURE.md)
+- [System MCP & Remote Debugging](docs/MCP_AND_DEBUGGING.md)
+- [Linux Desktop Guide (GTK3 + WebKitGTK)](docs/LINUX.md)
 - [Chromium / CEF Integration](docs/CHROMIUM_INTEGRATION.md)
 - [React & TypeScript Frontend](docs/FRONTEND.md)
 - [Rust & Win32 Backend](docs/BACKEND.md)

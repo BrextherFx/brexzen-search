@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+#[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
 use std::sync::{Arc, Mutex};
 use brex_core::models::RememberedAgent;
@@ -8,9 +9,13 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+#[cfg(windows)]
 use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use uuid::Uuid;
+#[cfg(windows)]
 use windows::Win32::Foundation::HANDLE;
 
 use crate::security::{AgentClientIdentity, AuthenticodeVerifier};
@@ -28,11 +33,36 @@ pub struct SingleInstancePipe {
 
 impl SingleInstancePipe {
     pub fn default_pipe_path() -> String {
-        let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
-        format!(r"\\.\pipe\BrexSearch_SingleInstance_{user}")
+        #[cfg(windows)]
+        {
+            let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
+            format!(r"\\.\pipe\BrexSearch_SingleInstance_{user}")
+        }
+        #[cfg(unix)]
+        {
+            Self::unix_socket_path("BrexSearch_SingleInstance")
+        }
+    }
+
+    #[cfg(unix)]
+    fn unix_socket_path(custom_or_default: &str) -> String {
+        if custom_or_default.starts_with('/') {
+            return custom_or_default.to_string();
+        }
+        let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "/tmp".to_string());
+        let uid = unsafe { libc::getuid() };
+        let sanitized: String = custom_or_default
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        format!("{}/{}_{}.sock", runtime_dir.trim_end_matches('/'), sanitized, uid)
     }
 
     pub async fn try_forward_to_existing(args: &[String], custom_pipe: Option<&str>) -> bool {
+        #[cfg(windows)]
         let target = custom_pipe
             .map(|p| {
                 if p.starts_with(r"\\.\pipe\") {
@@ -42,9 +72,18 @@ impl SingleInstancePipe {
                 }
             })
             .unwrap_or_else(Self::default_pipe_path);
+        #[cfg(unix)]
+        let target = custom_pipe
+            .map(Self::unix_socket_path)
+            .unwrap_or_else(Self::default_pipe_path);
 
         for _ in 0..3 {
-            match ClientOptions::new().open(&target) {
+            #[cfg(windows)]
+            let connect_res = ClientOptions::new().open(&target);
+            #[cfg(unix)]
+            let connect_res = UnixStream::connect(&target).await;
+
+            match connect_res {
                 Ok(mut client) => {
                     let msg = LaunchArgumentsMessage {
                         args: args.to_vec(),
@@ -70,6 +109,7 @@ impl SingleInstancePipe {
     where
         F: Fn(Vec<String>) + Send + Sync + 'static,
     {
+        #[cfg(windows)]
         let pipe_path = custom_pipe
             .map(|p| {
                 if p.starts_with(r"\\.\pipe\") {
@@ -79,10 +119,16 @@ impl SingleInstancePipe {
                 }
             })
             .unwrap_or_else(Self::default_pipe_path);
+        #[cfg(unix)]
+        let pipe_path = custom_pipe
+            .map(Self::unix_socket_path)
+            .unwrap_or_else(Self::default_pipe_path);
+
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let listen_path = pipe_path.clone();
         let cb = Arc::new(on_args);
 
+        #[cfg(windows)]
         tokio::spawn(async move {
             let mut first = true;
             loop {
@@ -120,6 +166,44 @@ impl SingleInstancePipe {
             }
         });
 
+        #[cfg(unix)]
+        tokio::spawn(async move {
+            let _ = std::fs::remove_file(&listen_path);
+            let Ok(listener) = UnixListener::bind(&listen_path) else {
+                return;
+            };
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&listen_path, std::fs::Permissions::from_mode(0o600));
+            }
+            loop {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() { break; }
+                    }
+                    res = listener.accept() => {
+                        if let Ok((stream, _)) = res {
+                            let cb_inner = cb.clone();
+                            tokio::spawn(async move {
+                                let mut reader = BufReader::new(stream);
+                                let mut line = String::new();
+                                if reader.read_line(&mut line).await.is_ok() && !line.trim().is_empty() {
+                                    if let Ok(msg) = serde_json::from_str::<LaunchArgumentsMessage>(&line) {
+                                        cb_inner(msg.args);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&listen_path);
+        });
+
         Self {
             pipe_path,
             shutdown_tx,
@@ -134,6 +218,10 @@ impl SingleInstancePipe {
 impl Drop for SingleInstancePipe {
     fn drop(&mut self) {
         let _ = self.shutdown_tx.send(true);
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(&self.pipe_path);
+        }
     }
 }
 
@@ -196,16 +284,21 @@ impl AgentPipeServer {
         on_count_change: Arc<dyn Fn(usize) + Send + Sync>,
     ) -> Self {
         let name = pipe_name.unwrap_or("SearchAgent");
+        #[cfg(windows)]
         let pipe_path = if name.starts_with(r"\\.\pipe\") {
             name.to_string()
         } else {
             format!(r"\\.\pipe\{name}")
         };
+        #[cfg(unix)]
+        let pipe_path = SingleInstancePipe::unix_socket_path(name);
+
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let active_sessions: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let sessions_clone = active_sessions.clone();
 
+        #[cfg(windows)]
         tokio::spawn(async move {
             let mut first = true;
             loop {
@@ -232,12 +325,55 @@ impl AgentPipeServer {
                             let sess = sessions_clone.clone();
                             let cb = on_count_change.clone();
                             tokio::spawn(async move {
-                                Self::handle_client(pipe, b, v, sess, cb).await;
+                                let raw_handle = HANDLE(pipe.as_raw_handle() as *mut _);
+                                let identity = AuthenticodeVerifier::inspect_pipe_handle(raw_handle);
+                                Self::serve_stream(pipe, identity, b, v, sess, cb).await;
                             });
                         }
                     }
                 }
             }
+        });
+
+        #[cfg(unix)]
+        tokio::spawn(async move {
+            let _ = std::fs::remove_file(&pipe_path);
+            let Ok(listener) = UnixListener::bind(&pipe_path) else {
+                return;
+            };
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&pipe_path, std::fs::Permissions::from_mode(0o600));
+            }
+            loop {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() { break; }
+                    }
+                    res = listener.accept() => {
+                        if let Ok((stream, _)) = res {
+                            let b = bridge.clone();
+                            let v = vault.clone();
+                            let sess = sessions_clone.clone();
+                            let cb = on_count_change.clone();
+                            tokio::spawn(async move {
+                                let pid = stream
+                                    .peer_cred()
+                                    .ok()
+                                    .and_then(|c| c.pid())
+                                    .map(|p| p.max(0) as u32)
+                                    .unwrap_or(0);
+                                let identity = AuthenticodeVerifier::inspect_peer_pid(pid);
+                                Self::serve_stream(stream, identity, b, v, sess, cb).await;
+                            });
+                        }
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&pipe_path);
         });
 
         Self {
@@ -261,16 +397,20 @@ impl AgentPipeServer {
             .unwrap_or(0)
     }
 
-    async fn handle_client<B: AgentBrowserBridge>(
-        mut pipe: tokio::net::windows::named_pipe::NamedPipeServer,
+    async fn serve_stream<S, B>(
+        mut stream: S,
+        identity: AgentClientIdentity,
         bridge: Arc<B>,
         vault: Arc<VaultStore>,
         sessions: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>>,
         on_count_change: Arc<dyn Fn(usize) + Send + Sync>,
-    ) {
+    ) where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+        B: AgentBrowserBridge,
+    {
         if !bridge.is_coding_agents_enabled() {
-            let _ = Self::write_resp(
-                &mut pipe,
+            let _ = Self::write_resp_generic(
+                &mut stream,
                 None,
                 false,
                 None,
@@ -280,13 +420,11 @@ impl AgentPipeServer {
             return;
         }
 
-        let raw_handle = HANDLE(pipe.as_raw_handle() as *mut _);
-        let identity = AuthenticodeVerifier::inspect_pipe_handle(raw_handle);
         let (allowed, can_see_open_tabs) =
             Self::authorize_client(&identity, &vault, bridge.as_ref()).await;
         if !allowed {
-            let _ = Self::write_resp(
-                &mut pipe,
+            let _ = Self::write_resp_generic(
+                &mut stream,
                 None,
                 false,
                 None,
@@ -304,7 +442,7 @@ impl AgentPipeServer {
             on_count_change(guard.len());
         }
 
-        let (read_half, mut write_half) = tokio::io::split(pipe);
+        let (read_half, mut write_half) = tokio::io::split(stream);
         let mut reader = BufReader::new(read_half);
         let mut rate_window: VecDeque<DateTime<Utc>> = VecDeque::new();
 
@@ -520,16 +658,6 @@ impl AgentPipeServer {
         }
         window.push_back(now);
         true
-    }
-
-    async fn write_resp(
-        pipe: &mut tokio::net::windows::named_pipe::NamedPipeServer,
-        id: Option<&str>,
-        ok: bool,
-        result: Option<Value>,
-        error: Option<&str>,
-    ) -> std::io::Result<()> {
-        Self::write_resp_generic(pipe, id, ok, result, error).await
     }
 
     async fn write_resp_generic<W: tokio::io::AsyncWrite + Unpin>(

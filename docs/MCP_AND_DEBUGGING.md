@@ -1,6 +1,6 @@
 # System MCP Server & Remote Debugging Guide
 
-Brexzen Search v1.0.49 embeds a **Model Context Protocol (`2024-11-05`) System Server** and **Remote Debugging Server** across **Windows**, **Linux**, and **Android** so AI coding assistants (Antigravity, Claude Desktop, Cursor, VS Code, or custom scripts) and developer tools can inspect tabs, run JavaScript, automate pages, read documents, query system telemetry, and attach remote DevTools.
+Brexzen Search v1.0.50 embeds a **Model Context Protocol (`2024-11-05`) System Server** and **Remote Debugging Server** across **Windows**, **Linux**, and **Android** so AI coding assistants (Antigravity, Claude Desktop, Cursor, VS Code, or custom scripts) and developer tools can inspect tabs, run JavaScript, automate pages, read documents, query system telemetry, and attach remote DevTools.
 
 ---
 

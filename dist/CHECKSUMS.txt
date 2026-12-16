@@ -1,2 +1,2 @@
-a228f570d5584372fee5619197ae21a9c9b7b0d2b4e2ffc5b204dc1b7746945e  BrexzenSearchSetup-1.0.49-win-x64.exe
-f7864dca55151e5cc801fcbebb8b106d0a79cd8360f760a6d7b122a09702edfc  BrexzenSearch-1.0.49-win-x64-portable.zip
+dbd1b962704272c7692ca73f88cffe73ea649982bd60b4416ad5fcc3387a10c5  BrexzenSearchSetup-1.0.50-win-x64.exe
+c672a2c8443d7e137a3e6ef1bcbdec425726dee2d8fe751924db01b8f0ff7ac5  BrexzenSearch-1.0.50-win-x64-portable.zip

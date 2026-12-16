@@ -33,7 +33,7 @@ class McpServerTests {
             BrowserTab(id = "tab-1", spaceId = "personal", title = "Example", url = "https://example.com"),
         )
         return object : McpBrowserBridge {
-            override fun appVersion(): String = "1.0.49"
+            override fun appVersion(): String = "1.0.50"
             override fun processId(): Int = 4242
             override fun getSettings(): AppSettings = settings
             override fun getSpaces(): List<BrowserSpace> = spaces

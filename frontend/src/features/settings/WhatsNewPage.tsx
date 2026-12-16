@@ -9,8 +9,19 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>
-            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.49'}
+            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.50'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Cross-Platform Security, MCP SSE/Automation &amp; Quality Release (v1.0.50)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Hardened MCP Bearer auth defaults, URL scheme validation (blocking <code>javascript:</code>/<code>data:</code>),
+            loopback <code>Origin</code> checks, HTTP chunked/SSE transport compliance, async WebView2 Promise eval, Rust-polled{' '}
+            <code>browser_wait_for</code>, live CLI &amp; Settings port binding, and <code>browser_type</code> reliability across CEF,
+            WebView2, Linux GTK3/WebKitGTK, and Android — plus UI fixes (<code>Wake Tab</code>, Favorite unload, ARIA switches,{' '}
+            <code>AppearanceLook::System</code>, Excel <code>IFERROR</code>/CSV preservation, Linux UAF/overlay fixes, and signed Android APK).
+          </p>
         </div>
 
         <div className="card-section">

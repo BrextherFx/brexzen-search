@@ -1,6 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
-use brex_core::models::ProxyMode;
+use brex_core::models::{PerformanceProfile, ProxyMode};
 use brex_ipc::EngineEvent;
 use cef::*;
 use cef::sys::cef_scheme_options_t;
@@ -21,6 +21,7 @@ pub struct AppBridgeConfig {
     pub proxy_port: u16,
     pub hardware_acceleration: bool,
     pub enable_sandbox: bool,
+    pub performance_profile: Arc<RwLock<PerformanceProfile>>,
     pub assets: SharedAssetRegistry,
     pub event_tx: mpsc::UnboundedSender<EngineEvent>,
     pub wake_ui: Arc<dyn Fn() + Send + Sync>,
@@ -154,8 +155,10 @@ wrap_browser_process_handler! {
             (self.wake_ui)();
         }
 
-        fn on_schedule_message_pump_work(&self, _delay_ms: i64) {
-            (self.wake_ui)();
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            if delay_ms <= 20 {
+                (self.wake_ui)();
+            }
         }
     }
 }
@@ -185,8 +188,29 @@ wrap_app! {
                 Some(&CefString::from("disable-features")),
                 Some(&CefString::from("CalculateNativeWinOcclusion,DirectCompositionUseNV12DecodeSwapChain")),
             );
-            cmd.append_switch(Some(&CefString::from("disable-backgrounding-occluded-windows")));
-            cmd.append_switch(Some(&CefString::from("disable-renderer-backgrounding")));
+            cmd.append_switch_with_value(
+                Some(&CefString::from("enable-features")),
+                Some(&CefString::from("QuickIntensiveWakeUpThrottlingAfterLoading,BackForwardCache")),
+            );
+            // Consolidate same-site tabs into fewer renderer processes and bound disk/renderer bloat
+            cmd.append_switch(Some(&CefString::from("process-per-site")));
+            cmd.append_switch(Some(&CefString::from("no-pings")));
+            cmd.append_switch(Some(&CefString::from("disable-domain-reliability")));
+            let perf = *self.cfg.performance_profile.read().unwrap();
+            let proc_limit = perf.renderer_process_limit().to_string();
+            cmd.append_switch_with_value(
+                Some(&CefString::from("renderer-process-limit")),
+                Some(&CefString::from(proc_limit.as_str())),
+            );
+            let cache_bytes = match perf {
+                PerformanceProfile::LowMemory => "33554432",
+                PerformanceProfile::Balanced => "67108864",
+                PerformanceProfile::MaxSpeed => "134217728",
+            };
+            cmd.append_switch_with_value(
+                Some(&CefString::from("disk-cache-size")),
+                Some(&CefString::from(cache_bytes)),
+            );
             if !self.cfg.hardware_acceleration {
                 cmd.append_switch(Some(&CefString::from("disable-gpu")));
             }

@@ -1,7 +1,7 @@
 //! Native GTK3 + WebKit2GTK browser host for Brexzen Search on Linux.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_int, c_void, CString};
 use std::path::PathBuf;
 use std::ptr;
@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use brex_core::models::{
-    AppearanceLook, AppWindowRecord, DownloadEntry, DownloadState, PermissionChoice,
+    AppearanceLook, AppWindowRecord, DownloadControlAction, DownloadEntry, DownloadState,
+    PermissionChoice,
 };
 use brex_core::parsing::MarkdownRenderer;
 use brex_core::security::{ClickTrackerStripper, PromptInjectionDetector, UrlClassifier};
@@ -74,6 +75,11 @@ struct AuxiliaryWebView {
     wv: gpointer,
     target_url: String,
     visible: bool,
+}
+
+thread_local! {
+    static GTK_DOWNLOADS: RefCell<HashMap<Uuid, gpointer>> = RefCell::new(HashMap::new());
+    static GTK_CANCELLED_DOWNLOADS: RefCell<HashSet<Uuid>> = RefCell::new(HashSet::new());
 }
 
 pub struct LinuxGtkHost {
@@ -359,15 +365,16 @@ impl LinuxGtkHost {
         let initial_tab = {
             let g = app.inner.read().unwrap();
             g.active_tab_id.and_then(|aid| {
+                let fallback_prof = g.active_profile_id;
                 g.snapshot.tabs.iter().find(|t| t.id == aid).cloned().map(|t| {
-                    let is_priv = g
+                    let pid = g
                         .snapshot
                         .spaces
                         .iter()
                         .find(|s| s.id == t.space_id)
-                        .map(|s| s.is_private)
-                        .unwrap_or(false);
-                    (t.id, t.space_id, t.profile_id, t.url, is_priv)
+                        .map(|s| s.profile_id)
+                        .unwrap_or(fallback_prof);
+                    (t.id, t.space_id, pid, t.url, t.is_private)
                 })
             })
         };
@@ -571,6 +578,14 @@ impl LinuxGtkHost {
                 {
                     Some(chosen) => chosen,
                     None => {
+                        GTK_DOWNLOADS.with(|cell| {
+                            if let Some(ptr_dl) = cell.borrow_mut().remove(&ctx.id) {
+                                (ctx.api.g_object_unref)(ptr_dl);
+                            }
+                        });
+                        GTK_CANCELLED_DOWNLOADS.with(|cell| {
+                            cell.borrow_mut().insert(ctx.id);
+                        });
                         if let Some(cancel) = ctx.api.webkit_download_cancel {
                             cancel(dl);
                         }
@@ -680,17 +695,27 @@ impl LinuxGtkHost {
 
         unsafe extern "C" fn on_dl_finished(_dl: gpointer, user_data: gpointer) {
             let ctx = &*(user_data as *const DownloadCallbackCtx);
+            GTK_DOWNLOADS.with(|cell| {
+                if let Some(ptr_dl) = cell.borrow_mut().remove(&ctx.id) {
+                    (ctx.api.g_object_unref)(ptr_dl);
+                }
+            });
+            let was_cancelled = GTK_CANCELLED_DOWNLOADS.with(|cell| cell.borrow_mut().remove(&ctx.id));
             {
                 let mut g = ctx.app.inner.write().unwrap();
                 if let Some(d) = g.snapshot.downloads.iter_mut().find(|d| d.id == ctx.id) {
-                    if d.state == DownloadState::Downloading {
+                    if was_cancelled || d.state == DownloadState::Cancelled {
+                        d.state = DownloadState::Cancelled;
+                    } else if d.state == DownloadState::Downloading {
                         d.state = DownloadState::Completed;
                     }
                     if d.completed_bytes > 0 && d.total_bytes == 0 {
                         d.total_bytes = d.completed_bytes;
                     }
                 }
-                g.transient_toast = Some("Download completed.".to_string());
+                if !was_cancelled {
+                    g.transient_toast = Some("Download completed.".to_string());
+                }
             }
             ctx.app.persist_snapshot();
             ctx.app.emit(HostCommand::SyncChromeUi);
@@ -702,6 +727,12 @@ impl LinuxGtkHost {
             user_data: gpointer,
         ) {
             let ctx = &*(user_data as *const DownloadCallbackCtx);
+            GTK_DOWNLOADS.with(|cell| {
+                if let Some(ptr_dl) = cell.borrow_mut().remove(&ctx.id) {
+                    (ctx.api.g_object_unref)(ptr_dl);
+                }
+            });
+            let was_cancelled = GTK_CANCELLED_DOWNLOADS.with(|cell| cell.borrow_mut().remove(&ctx.id));
             let msg = if err.is_null() {
                 "Download failed.".to_string()
             } else {
@@ -710,8 +741,12 @@ impl LinuxGtkHost {
             {
                 let mut g = ctx.app.inner.write().unwrap();
                 if let Some(d) = g.snapshot.downloads.iter_mut().find(|d| d.id == ctx.id) {
-                    d.state = DownloadState::Failed;
-                    d.error_description = Some(msg);
+                    if was_cancelled || d.state == DownloadState::Cancelled {
+                        d.state = DownloadState::Cancelled;
+                    } else {
+                        d.state = DownloadState::Failed;
+                        d.error_description = Some(msg);
+                    }
                 }
             }
             ctx.app.persist_snapshot();
@@ -725,6 +760,10 @@ impl LinuxGtkHost {
         ) {
             let parent = &*(user_data as *const DownloadContextCtx);
             let dl_id = Uuid::new_v4();
+            let dl_ref = (parent.api.g_object_ref)(dl);
+            GTK_DOWNLOADS.with(|cell| {
+                cell.borrow_mut().insert(dl_id, dl_ref);
+            });
             let make_ctx = || {
                 Box::new(DownloadCallbackCtx {
                     id: dl_id,
@@ -1145,12 +1184,33 @@ impl LinuxGtkHost {
             HostCommand::OpenDevTools {
                 tab_id,
                 open_console: _,
+                docked,
+                dock_rect: _,
             } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     unsafe {
                         let inspector = (self.api.webkit_web_view_get_inspector)(tw.wv);
                         if !inspector.is_null() {
+                            if docked {
+                                if let Some(attach) = self.api.webkit_web_inspector_attach {
+                                    attach(inspector);
+                                }
+                            } else if let Some(detach) = self.api.webkit_web_inspector_detach {
+                                detach(inspector);
+                            }
                             (self.api.webkit_web_inspector_show)(inspector);
+                        }
+                    }
+                }
+            }
+            HostCommand::CloseDevTools { tab_id } => {
+                if let Some(tw) = self.tabs.get(&tab_id) {
+                    unsafe {
+                        let inspector = (self.api.webkit_web_view_get_inspector)(tw.wv);
+                        if !inspector.is_null() {
+                            if let Some(close_fn) = self.api.webkit_web_inspector_close {
+                                close_fn(inspector);
+                            }
                         }
                     }
                 }
@@ -1174,19 +1234,19 @@ impl LinuxGtkHost {
                     }
                 }
             }
-            HostCommand::TrySuspendTab { tab_id } | HostCommand::ResumeTab { tab_id: _ } => {
-                if matches!(cmd, HostCommand::TrySuspendTab { .. }) {
-                    if let Some(tw) = self.tabs.get(&tab_id) {
-                        unsafe {
-                            (self.api.gtk_widget_hide)(tw.wv);
-                        }
+            HostCommand::TrySuspendTab { tab_id } => {
+                if let Some(tw) = self.tabs.get(&tab_id) {
+                    unsafe {
+                        (self.api.gtk_widget_hide)(tw.wv);
                     }
                 }
             }
+            HostCommand::ResumeTab { tab_id: _ } => {}
             HostCommand::UpdateLayout {
                 panes,
                 peek,
                 side_panel,
+                devtools: _,
                 modal_hides_tabs,
                 cutouts: _,
             } => {
@@ -1202,6 +1262,25 @@ impl LinuxGtkHost {
             HostCommand::OpenLittleWindow { url, .. }
             | HostCommand::OpenFloatWindow { url, .. } => {
                 self.app.open_or_navigate_tab(&url, true, false, false, None);
+            }
+            HostCommand::ControlDownload {
+                download_id,
+                action,
+            } => {
+                if action == DownloadControlAction::Cancel {
+                    GTK_CANCELLED_DOWNLOADS.with(|cell| {
+                        cell.borrow_mut().insert(download_id);
+                    });
+                    let dl_opt = GTK_DOWNLOADS.with(|cell| cell.borrow_mut().remove(&download_id));
+                    if let Some(dl) = dl_opt {
+                        unsafe {
+                            if let Some(cancel) = self.api.webkit_download_cancel {
+                                cancel(dl);
+                            }
+                            (self.api.g_object_unref)(dl);
+                        }
+                    }
+                }
             }
             HostCommand::ToggleGlobalLauncher => {
                 self.focus_chrome();
@@ -1293,7 +1372,7 @@ impl LinuxGtkHost {
                 timeout_ms,
                 reply,
             } => {
-                if let (Some(tw), Some(ref host_rc)) = (self.tabs.get(&tab_id), self.self_rc) {
+                if let (Some(tw), Some(host_rc)) = (self.tabs.get(&tab_id), self.self_rc.as_ref()) {
                     let js = format!(
                         "Boolean(window.__search?.agentQueryMatch?.({}, {}))",
                         serde_json::to_string(&selector).unwrap_or_else(|_| "null".into()),
@@ -1763,7 +1842,7 @@ impl LinuxGtkHost {
             let ucm = (self.api.webkit_web_view_get_user_content_manager)(wv);
             if !ucm.is_null() {
                 for src in all_document_created_scripts() {
-                    if let Ok(c_src) = CString::new(src) {
+                    if let Ok(c_src) = CString::new(*src) {
                         let us = (self.api.webkit_user_script_new)(
                             c_src.as_ptr(),
                             WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,

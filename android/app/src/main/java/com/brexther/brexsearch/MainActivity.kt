@@ -15,9 +15,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Lock
@@ -79,6 +84,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -429,6 +435,7 @@ private fun BrexRootContainer(
                                     onOpenSetupGuide = { vm.openSetupWizard(0) },
                                     onOpenUpdateSheet = { vm.setShowUpdateSheet(true) },
                                     onDismissUpdate = { vm.dismissUpdateBanner() },
+                                    cloudSyncStatus = state.cloudSyncStatus,
                                 )
                             } else {
                                 LiveWebViewport(
@@ -521,6 +528,8 @@ private fun BrexRootContainer(
                     activeTabId = activeTab.id,
                     canReopenClosed = state.closedTabs.isNotEmpty(),
                     onDismiss = { vm.setShowTabsSheet(false) },
+                    tabViewMode = settings.tabViewMode,
+                    onChangeTabViewMode = { vm.setTabViewMode(it) },
                     onSelectSpace = { vm.switchSpace(it) },
                     onSelectTab = { vm.selectTab(it) },
                     onNavigateFavorite = { url ->
@@ -733,6 +742,15 @@ private fun BrexRootContainer(
                     onPickSpaceColor = { hex -> vm.updateActiveSpaceAppearance(accentHex = hex) },
                     onSkip = { vm.skipSetupWizard() },
                     onMintAndFinish = { name, age, role -> vm.mintIdentityAndFinishSetup(name, age, role) },
+                    cloudSyncStatus = state.cloudSyncStatus,
+                    onCloudRegister = { e, p -> vm.cloudRegister("", e, p) },
+                    onCloudConfirm = { e, c, p -> vm.cloudConfirm("", e, c, p) },
+                    onCloudResend = { e -> vm.cloudResendCode("", e) },
+                    onCloudSignIn = { e, p -> vm.cloudSignIn("", e, p) },
+                    onCloudForgot = { e -> vm.cloudForgotPassword("", e) },
+                    onCloudRecoverSecQa = { e, o, p, a -> vm.cloudRecoverWithOtpAndSecQa("", e, o, p, a) },
+                    onCloudSetupVaultWithQuestions = { p, q, a -> vm.cloudSetupVault(p, true, q, a) },
+                    onCloudSaveQuestions = { q, a -> vm.cloudSaveSecurityQuestions(q, a) },
                 )
             }
 
@@ -802,240 +820,207 @@ private fun BrowserNavBar(
     val density = LocalDensity.current
     var dragOffsetX by remember(tab.id) { mutableFloatStateOf(0f) }
 
-    val capsuleBg = if (isDarkUi) Color(0xF0111115) else Color(0xFAFFFFFF)
-    val capsuleInk = if (isDarkUi) Color(0xFFFAFAFA) else Color(0xFF09090B)
-    val capsuleMuted = if (isDarkUi) Color(0xFFA1A1AA) else Color(0xFF52525B)
-    val capsuleBorder = if (isDarkUi) Color(0xFF27272A) else Color(0xFFE4E4E7)
-    val shieldGreen = if (isDarkUi) Color(0xFF4ADE80) else Color(0xFF16A34A)
-    val shieldBg = if (shieldLevel == ShieldLevel.OFF) Color.Transparent else if (isDarkUi) Color(0x2622C55E) else Color(0x1C16A34A)
+    val capsuleBg = if (isDarkUi) Color(0xFF19191B) else Color(0xFFFFFFFF)
+    val dockBg = if (isDarkUi) Color(0xFF0F0F10) else Color(0xFFFAFAFA)
+    val capsuleInk = if (isDarkUi) Color(0xFFEDEDED) else Color(0xFF171717)
+    val capsuleMuted = if (isDarkUi) Color(0xFF85858B) else Color(0xFF737373)
+    val capsuleBorder = if (isDarkUi) Color(0x14EDEDED) else Color(0x14171717)
+    val greenTint = if (isDarkUi) Color(0xFF4CC38A) else Color(0xFF16A34A)
     val displayLabel = when {
-        tab.isHome -> "Search or enter URL…"
+        tab.isHome -> "Search or enter URL"
         else -> UrlClassifier.extractHost(tab.url).ifBlank { tab.url }
     }
+    val addressPillContent: @Composable () -> Unit = {
+        Surface(
+            color = capsuleBg,
+            contentColor = capsuleInk,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, capsuleBorder),
+            shadowElevation = if (isDarkUi) 0.dp else 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta -> dragOffsetX += delta },
+                    onDragStopped = {
+                        val threshPx = with(density) { 46.dp.toPx() }
+                        if (dragOffsetX < -threshPx && onWalkTab(1)) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else if (dragOffsetX > threshPx && onWalkTab(-1)) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        dragOffsetX = 0f
+                    },
+                )
+                .clickable(onClick = onOpenOmnibox),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (tab.url.startsWith("https://")) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = "HTTPS",
+                        tint = greenTint,
+                        modifier = Modifier.size(15.dp),
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = capsuleMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Text(
+                    text = displayLabel,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = if (tab.isHome) capsuleMuted else capsuleInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!tab.isHome) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "Reload",
+                        tint = capsuleMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable(onClick = onReload),
+                    )
+                }
+            }
+        }
+    }
 
-    CompositionLocalProvider(LocalContentColor provides capsuleInk) {
-        Box(
+    val bottomDockContent: @Composable () -> Unit = {
+        Surface(
+            color = dockBg,
+            contentColor = capsuleInk,
+            border = BorderStroke(0.8.dp, capsuleBorder),
             modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 620.dp)
-                    .padding(
-                        horizontal = 12.dp,
-                        vertical = if (navLayout == NavigationLayout.BOTTOM_ARC) 8.dp else 6.dp,
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .height(48.dp)
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                AnimatedVisibility(visible = !tab.isHome && tab.canGoBack) {
+                IconButton(onClick = onBack, enabled = tab.canGoBack || !tab.isHome) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (tab.canGoBack || !tab.isHome) capsuleInk else capsuleMuted.copy(alpha = 0.45f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onShieldClick) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        Icon(
+                            Icons.Rounded.Shield,
+                            contentDescription = "Shield",
+                            tint = if (shieldLevel == ShieldLevel.OFF) capsuleMuted else greenTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        if (tab.blockedCount > 0) {
+                            Surface(
+                                color = capsuleInk,
+                                contentColor = dockBg,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.offset(x = 6.dp, y = (-4).dp),
+                            ) {
+                                Text(
+                                    text = tab.blockedCount.coerceAtMost(99).toString(),
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                IconButton(onClick = onNewTabQuick) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = "New Tab",
+                        tint = capsuleInk,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clickable(onClick = onTabsClick),
+                ) {
                     Surface(
-                        color = capsuleBg,
+                        color = Color.Transparent,
                         contentColor = capsuleInk,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, capsuleBorder),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.size(48.dp).clickable(onClick = onBack),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.5.dp, capsuleInk),
+                        modifier = Modifier.size(21.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = capsuleInk, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = spaceTabCount.coerceAtMost(99).toString(),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
-
-                // Search-Browser-inspired Gesture Floating Address Pill:
-                // Tap -> Omnibox | Swipe L/R -> Walk tabs | Swipe Up -> Vertical Tab Sheet | Long-Press -> Quick Actions
-                Surface(
-                    color = capsuleBg,
-                    contentColor = capsuleInk,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, capsuleBorder),
-                    shadowElevation = 10.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                    .graphicsLayer { translationX = dragOffsetX * 0.28f }
-                    .combinedClickable(
-                        onClick = onOpenOmnibox,
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onOpenQuickActions()
-                        },
+                IconButton(onClick = onOpenQuickActions) {
+                    Icon(
+                        Icons.Rounded.MoreHoriz,
+                        contentDescription = "Menu",
+                        tint = capsuleInk,
+                        modifier = Modifier.size(20.dp),
                     )
-                    .pointerInput(tab.id, spaceTabCount) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            var lockedAxis = 0
-                            var triggeredVert = false
-                            val slop = viewConfiguration.touchSlop
-                            val tabWalkThreshold = with(density) { 46.dp.toPx() }
-                            val tabsSheetThreshold = with(density) { 40.dp.toPx() }
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                                if (change == null || !change.pressed) {
-                                    if (lockedAxis == 1 && kotlin.math.abs(totalDx) >= tabWalkThreshold) {
-                                        val walked = onWalkTab(if (totalDx < 0f) +1 else -1)
-                                        if (walked) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
-                                    dragOffsetX = 0f
-                                    break
-                                }
-                                val delta = change.positionChange()
-                                totalDx += delta.x
-                                totalDy += delta.y
-                                if (lockedAxis == 0 && (kotlin.math.abs(totalDx) > slop || kotlin.math.abs(totalDy) > slop)) {
-                                    lockedAxis = if (kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy)) 1 else 2
-                                }
-                                if (lockedAxis == 1 && spaceTabCount > 1) {
-                                    change.consume()
-                                    dragOffsetX = totalDx.coerceIn(-120f, 120f)
-                                } else if (lockedAxis == 2 && totalDy < -tabsSheetThreshold && !triggeredVert) {
-                                    change.consume()
-                                    triggeredVert = true
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onTabsClick()
-                                }
-                            }
-                        }
-                    },
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Subtle Aceternity accent top beam
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .align(Alignment.TopCenter)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkUi) 0.5f else 0.3f),
-                                        Color.Transparent,
-                                    ),
-                                ),
-                            ),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (tab.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = if (dragOffsetX != 0f) MaterialTheme.colorScheme.primary else capsuleMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
-
-                        Text(
-                            text = displayLabel,
-                            color = if (tab.isHome) capsuleMuted else capsuleInk,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-
-                        if (tab.isLoading) {
-                            IconButton(onClick = onReload, modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = capsuleMuted, modifier = Modifier.size(15.dp))
-                            }
-                        }
-
-                        Surface(
-                            color = shieldBg,
-                            contentColor = if (shieldLevel == ShieldLevel.OFF) capsuleMuted else shieldGreen,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(onClick = onShieldClick),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Shield,
-                                    contentDescription = "Shield",
-                                    tint = if (shieldLevel == ShieldLevel.OFF) capsuleMuted else shieldGreen,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                if (tab.blockedCount > 0) {
-                                    Text(
-                                        text = "${tab.blockedCount}",
-                                        color = shieldGreen,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (!tab.isHome && tab.isLoading) {
-                        LinearProgressIndicator(
-                            progress = { (tab.progress / 100f).coerceIn(0.08f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(2.dp).align(Alignment.BottomCenter),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = Color.Transparent,
-                        )
-                    }
-                }
-            }
-
-            // Tab Count Pill (Tap -> Vertical Tab Sheet | Long-press -> New Tab)
-            Surface(
-                color = capsuleBg,
-                contentColor = capsuleInk,
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, capsuleBorder),
-                shadowElevation = 8.dp,
-                modifier = Modifier
-                    .height(48.dp)
-                    .combinedClickable(
-                        onClick = onTabsClick,
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onNewTabQuick()
-                        },
-                    ),
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "$spaceTabCount",
-                        color = capsuleInk,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-
-            // Quick Actions Capsule
-            Surface(
-                color = capsuleBg,
-                contentColor = capsuleInk,
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, capsuleBorder),
-                shadowElevation = 8.dp,
-                modifier = Modifier.size(48.dp).clickable(onClick = onOpenQuickActions),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "Actions", tint = capsuleInk, modifier = Modifier.size(19.dp))
                 }
             }
         }
+    }
+
+    CompositionLocalProvider(LocalContentColor provides capsuleInk) {
+        if (navLayout == NavigationLayout.TOP_CLASSIC) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(dockBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                addressPillContent()
+                bottomDockContent()
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Transparent),
+            ) {
+                if (!tab.isHome) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        addressPillContent()
+                    }
+                }
+                bottomDockContent()
+            }
         }
     }
 }

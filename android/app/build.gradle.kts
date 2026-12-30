@@ -15,8 +15,13 @@ android {
         applicationId = "com.brexther.brexsearch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10050
-        versionName = "1.0.50"
+        versionCode = 10051
+        versionName = "1.0.51"
+
+        val cloudUrl = (project.findProperty("BREX_CLOUD_SYNC_URL") as? String)
+            ?: System.getenv("BREX_CLOUD_SYNC_URL")
+            ?: "https://sync.brexzen.app"
+        buildConfigField("String", "CLOUD_SYNC_URL", "\"${cloudUrl.replace("\"", "")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -85,6 +90,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
     implementation(platform("androidx.compose:compose-bom:2024.11.00"))

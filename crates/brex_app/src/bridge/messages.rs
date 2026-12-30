@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use brex_core::models::{
     AiProviderKind, AppSettings, BookmarkNode, DeckSlide,
-    DownloadState, HomeThemeKind, KeywordShortcut,
+    DownloadControlAction, DownloadState, HomeThemeKind, KeywordShortcut,
     LinkMatchMode, MeetingItem, PermissionChoice, PinFolder, PresentationDeck,
     Profile, SiteAccessMode, SitePermissionRecord, SiteStyle,
     Space, SpaceRoute, SpaceStrength, SpacesExportBundle, SpacesExportProfile,
@@ -145,12 +145,19 @@ impl AppState {
             }
             "media_state" => {
                 let playing = msg.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
-                let mut g = self.inner.write().unwrap();
-                if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == source_tab_id) {
-                    t.is_playing_audio = playing;
+                let mut changed = false;
+                {
+                    let mut g = self.inner.write().unwrap();
+                    if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == source_tab_id) {
+                        if t.is_playing_audio != playing {
+                            t.is_playing_audio = playing;
+                            changed = true;
+                        }
+                    }
                 }
-                drop(g);
-                self.emit(HostCommand::SyncChromeUi);
+                if changed {
+                    self.emit(HostCommand::SyncChromeUi);
+                }
             }
             "reader_state" => {
                 let active = msg.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -192,25 +199,32 @@ impl AppState {
                 }
             }
             "credentials_submit" => {
-                let (save_allowed, tab_host) = {
+                let (save_allowed, tab_host, is_secure_tab) = {
                     let g = self.inner.read().unwrap();
-                    let h = g
-                        .snapshot
-                        .tabs
-                        .iter()
-                        .find(|t| t.id == source_tab_id)
-                        .and_then(|t| url::Url::parse(&t.url).ok())
+                    let tab = g.snapshot.tabs.iter().find(|t| t.id == source_tab_id);
+                    let is_priv = tab.map(|t| t.is_private).unwrap_or(true);
+                    let parsed = tab.and_then(|t| url::Url::parse(&t.url).ok());
+                    let host = parsed
+                        .as_ref()
                         .and_then(|u| u.host_str().map(str::to_string))
                         .unwrap_or_default();
-                    (g.settings.offer_to_save_passwords, h)
+                    let scheme_ok = parsed
+                        .as_ref()
+                        .map(|u| {
+                            u.scheme().eq_ignore_ascii_case("https")
+                                || (u.scheme().eq_ignore_ascii_case("http")
+                                    && brex_core::security::UrlClassifier::is_local_host(&host))
+                        })
+                        .unwrap_or(false);
+                    (g.settings.offer_to_save_passwords, host, !is_priv && scheme_ok)
                 };
-                if save_allowed && !tab_host.is_empty() {
+                if save_allowed && is_secure_tab && !tab_host.is_empty() {
                     if let (Some(host), Some(user), Some(pass)) = (
                         msg.get("host").and_then(|v| v.as_str()),
                         msg.get("username").and_then(|v| v.as_str()),
                         msg.get("password").and_then(|v| v.as_str()),
                     ) {
-                        // Bind credential host strictly to active page host to stop cross-origin overwrite
+                        // Bind credential host strictly to active HTTPS/local page host to stop cross-origin overwrite
                         let host_matches = host.eq_ignore_ascii_case(&tab_host);
                         let never = self
                             .inner
@@ -230,6 +244,58 @@ impl AppState {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn apply_download_action(&self, msg: &Value, action: DownloadControlAction) {
+        let Some(id) = msg
+            .get("id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            return;
+        };
+        let mut updated = false;
+        {
+            let mut g = self.inner.write().unwrap();
+            if let Some(d) = g.snapshot.downloads.iter_mut().find(|d| d.id == id) {
+                match action {
+                    DownloadControlAction::Cancel => {
+                        if matches!(
+                            d.state,
+                            DownloadState::Downloading
+                                | DownloadState::Pausing
+                                | DownloadState::Paused
+                                | DownloadState::Resuming
+                                | DownloadState::Stalled
+                        ) {
+                            d.state = DownloadState::Cancelled;
+                            g.transient_toast = Some("Download cancelled.".into());
+                            updated = true;
+                        }
+                    }
+                    DownloadControlAction::Pause => {
+                        if matches!(d.state, DownloadState::Downloading | DownloadState::Resuming) {
+                            d.state = DownloadState::Paused;
+                            updated = true;
+                        }
+                    }
+                    DownloadControlAction::Resume => {
+                        if matches!(d.state, DownloadState::Paused | DownloadState::Pausing) {
+                            d.state = DownloadState::Resuming;
+                            updated = true;
+                        }
+                    }
+                }
+            }
+        }
+        if updated {
+            self.emit(HostCommand::ControlDownload {
+                download_id: id,
+                action,
+            });
+            self.persist_snapshot();
+            self.emit(HostCommand::SyncChromeUi);
         }
     }
 
@@ -296,6 +362,21 @@ impl AppState {
                         if let (Ok(id), Ok(r)) = (Uuid::parse_str(k), serde_json::from_value::<RectSpec>(v.clone())) {
                             g.pane_rects.insert(id, r);
                         }
+                    }
+                }
+                if let Some(dt_obj) = msg.get("devtools") {
+                    if dt_obj.is_null() {
+                        g.devtools_rect = None;
+                    } else if let (Some(tid), Some(rect)) = (
+                        dt_obj
+                            .get("tabId")
+                            .and_then(|v| v.as_str())
+                            .and_then(|s| Uuid::parse_str(s).ok()),
+                        dt_obj
+                            .get("rect")
+                            .and_then(|v| serde_json::from_value::<RectSpec>(v.clone()).ok()),
+                    ) {
+                        g.devtools_rect = Some((tid, rect));
                     }
                 }
                 if let Some(arr) = msg.get("cutouts").and_then(|v| v.as_array()) {
@@ -456,10 +537,51 @@ impl AppState {
             }
             "download_clear" => {
                 self.inner.write().unwrap().snapshot.downloads.retain(|d| {
-                    matches!(d.state, DownloadState::Downloading | DownloadState::Paused)
+                    matches!(
+                        d.state,
+                        DownloadState::Downloading
+                            | DownloadState::Pausing
+                            | DownloadState::Paused
+                            | DownloadState::Resuming
+                    )
                 });
                 self.persist_snapshot();
                 self.emit(HostCommand::SyncChromeUi);
+            }
+            "download_cancel" => self.apply_download_action(&msg, DownloadControlAction::Cancel),
+            "download_pause" => self.apply_download_action(&msg, DownloadControlAction::Pause),
+            "download_resume" => self.apply_download_action(&msg, DownloadControlAction::Resume),
+            "download_remove" => {
+                if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let was_active = {
+                        let mut g = self.inner.write().unwrap();
+                        let active = g
+                            .snapshot
+                            .downloads
+                            .iter()
+                            .find(|d| d.id == id)
+                            .map(|d| {
+                                matches!(
+                                    d.state,
+                                    DownloadState::Downloading
+                                        | DownloadState::Pausing
+                                        | DownloadState::Paused
+                                        | DownloadState::Resuming
+                                )
+                            })
+                            .unwrap_or(false);
+                        g.snapshot.downloads.retain(|d| d.id != id);
+                        active
+                    };
+                    if was_active {
+                        self.emit(HostCommand::ControlDownload {
+                            download_id: id,
+                            action: DownloadControlAction::Cancel,
+                        });
+                    }
+                    self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
             }
             "select_tab" => {
                 if let Some(id) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
@@ -1124,8 +1246,10 @@ impl AppState {
                             .map(|t| t.id);
                     }
                     for id in closed {
+                        self.vault.add_tombstone("tab", &id.to_string());
                         self.emit(HostCommand::CloseTabWebView { tab_id: id });
                     }
+                    self.vault.add_tombstone("space", &sid.to_string());
                     self.persist_snapshot();
                     self.emit_layout_sync();
                     self.emit(HostCommand::SyncChromeUi);
@@ -1817,9 +1941,15 @@ impl AppState {
             "delete_pin_folder" => {
                 if let Some(fid) = msg.get("folderId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     let mut g = self.inner.write().unwrap();
+                    for t in g.snapshot.tabs.iter().filter(|t| t.pin_folder_id == Some(fid)) {
+                        if !t.is_private {
+                            self.vault.add_tombstone("tab", &t.id.to_string());
+                        }
+                    }
                     g.snapshot.tabs.retain(|t| t.pin_folder_id != Some(fid));
                     g.snapshot.pin_folders.retain(|f| f.id != fid);
                     drop(g);
+                    self.vault.add_tombstone("pin_folder", &fid.to_string());
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);
                 }
@@ -1897,7 +2027,9 @@ impl AppState {
                 };
                 if Self::is_live_web_url(&url) {
                     let mut g = self.inner.write().unwrap();
-                    if !Self::remove_bookmark_by_url(&mut g.snapshot.bookmarks, &url) {
+                    if Self::remove_bookmark_by_url(&mut g.snapshot.bookmarks, &url) {
+                        self.vault.add_tombstone("bookmark", &url);
+                    } else {
                         g.snapshot.bookmarks.children.push(BookmarkNode::link(
                             if title.is_empty() { url.clone() } else { title },
                             url,
@@ -1916,7 +2048,26 @@ impl AppState {
             }
             "bookmark_delete" => {
                 if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
-                    Self::remove_bookmark_by_id(&mut self.inner.write().unwrap().snapshot.bookmarks, id);
+                    let removed_url = {
+                        let mut g = self.inner.write().unwrap();
+                        fn find_url(node: &BookmarkNode, target: Uuid) -> Option<String> {
+                            if node.id == target {
+                                return node.url.clone();
+                            }
+                            for c in &node.children {
+                                if let Some(u) = find_url(c, target) {
+                                    return Some(u);
+                                }
+                            }
+                            None
+                        }
+                        let url = find_url(&g.snapshot.bookmarks, id);
+                        Self::remove_bookmark_by_id(&mut g.snapshot.bookmarks, id);
+                        url
+                    };
+                    if let Some(u) = removed_url {
+                        self.vault.add_tombstone("bookmark", &u);
+                    }
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);
                 }
@@ -1924,12 +2075,19 @@ impl AppState {
             "history_delete" => {
                 if let Some(key) = msg.get("key").and_then(|v| v.as_str()) {
                     self.inner.write().unwrap().snapshot.history.retain(|h| h.key != key);
+                    self.vault.add_tombstone("history", key);
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);
                 }
             }
             "history_clear" => {
-                self.inner.write().unwrap().snapshot.history.clear();
+                {
+                    let mut g = self.inner.write().unwrap();
+                    for h in &g.snapshot.history {
+                        self.vault.add_tombstone("history", &h.key);
+                    }
+                    g.snapshot.history.clear();
+                }
                 self.persist_snapshot();
                 self.emit(HostCommand::SyncChromeUi);
             }
@@ -1972,6 +2130,18 @@ impl AppState {
                     }
                     if patch.contains_key("mcpPort") {
                         g.cli_mcp_port = None;
+                    }
+                    if patch.contains_key("cloudSyncEndpoint") {
+                        let ep = g.settings.cloud_sync_endpoint.trim().trim_end_matches('/').to_string();
+                        let effective = if ep.is_empty() {
+                            brex_core::crypto::resolved_default_cloud_endpoint().to_string()
+                        } else {
+                            ep
+                        };
+                        g.cloud_sync_status.has_custom_endpoint = !g.settings.cloud_sync_endpoint.trim().is_empty();
+                        g.cloud_sync_status.effective_endpoint = effective.clone();
+                        g.cloud_sync_status.endpoint = effective.clone();
+                        g.cloud_sync_status.configured = !effective.is_empty();
                     }
                     if g.settings.sidebar_hides_until_edge != prev_hide_edge {
                         g.sidebar_folded = g.settings.sidebar_hides_until_edge;
@@ -2207,6 +2377,7 @@ impl AppState {
             "remove_veil_rule" => {
                 if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     self.inner.write().unwrap().snapshot.veil_rules.retain(|r| r.id != id);
+                    self.vault.add_tombstone("veil", &id.to_string());
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);
                 }
@@ -2254,6 +2425,7 @@ impl AppState {
                     msg.get("password").and_then(|v| v.as_str()),
                 ) {
                     self.vault.save_or_update_credential(h, u, p);
+                    self.mark_cloud_dirty();
                     self.emit(HostCommand::SyncChromeUi);
                 }
             }
@@ -2261,11 +2433,16 @@ impl AppState {
                 if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     self.vault.remove_credential(id);
                     self.inner.write().unwrap().revealed_credentials.remove(&id);
+                    self.mark_cloud_dirty();
                     self.emit(HostCommand::SyncChromeUi);
                 }
             }
             "reveal_credential" => {
                 if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    if self.inner.write().unwrap().revealed_credentials.remove(&id).is_some() {
+                        self.emit(HostCommand::SyncChromeUi);
+                        return;
+                    }
                     let require_hello = self.inner.read().unwrap().settings.ask_windows_hello_before_filling;
                     let allow = if require_hello && WindowsHelloService::is_available() {
                         WindowsHelloService::request_verification("Brexzen Search wants to view a saved password.").verified
@@ -2275,6 +2452,57 @@ impl AppState {
                     if allow {
                         if let Some(rec) = self.vault.get_all_credentials().into_iter().find(|c| c.id == id) {
                             self.inner.write().unwrap().revealed_credentials.insert(id, rec.password);
+                            let this = Arc::clone(self);
+                            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                                handle.spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                                    if this.inner.write().unwrap().revealed_credentials.remove(&id).is_some() {
+                                        this.emit(HostCommand::SyncChromeUi);
+                                    }
+                                });
+                            }
+                        }
+                    } else {
+                        self.inner.write().unwrap().transient_toast = Some("Windows Hello verification canceled.".into());
+                    }
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "copy_credential_password" => {
+                if let Some(id) = msg.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let (require_hello, clear_secs) = {
+                        let g = self.inner.read().unwrap();
+                        (
+                            g.settings.ask_windows_hello_before_filling,
+                            g.settings.clipboard_auto_clear_secs,
+                        )
+                    };
+                    let allow = if require_hello && WindowsHelloService::is_available() {
+                        WindowsHelloService::request_verification("Brexzen Search wants to copy a saved password.").verified
+                    } else {
+                        true
+                    };
+                    if allow {
+                        if let Some(rec) = self.vault.get_all_credentials().into_iter().find(|c| c.id == id) {
+                            let pw = zeroize::Zeroizing::new(rec.password);
+                            let ok = brex_win::system::copy_text_to_clipboard(&pw);
+                            self.inner.write().unwrap().transient_toast = Some(if ok {
+                                if clear_secs > 0 {
+                                    format!("Password copied — clipboard auto-clears in {clear_secs}s")
+                                } else {
+                                    "Password copied to clipboard".into()
+                                }
+                            } else {
+                                "Unable to access clipboard".into()
+                            });
+                            if ok && clear_secs > 0 {
+                                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                                    handle.spawn(async move {
+                                        tokio::time::sleep(std::time::Duration::from_secs(clear_secs as u64)).await;
+                                        brex_win::system::clear_clipboard_if_matches(&pw);
+                                    });
+                                }
+                            }
                         }
                     } else {
                         self.inner.write().unwrap().transient_toast = Some("Windows Hello verification canceled.".into());
@@ -2314,6 +2542,7 @@ impl AppState {
                         if trimmed.is_empty() { None } else { Some(trimmed) },
                     ) {
                         Ok(()) => {
+                            self.mark_cloud_dirty();
                             self.inner.write().unwrap().transient_toast = Some(if trimmed.is_empty() {
                                 format!("Cleared API key for {}", provider.display_name())
                             } else {
@@ -2339,6 +2568,7 @@ impl AppState {
                     if let Ok(provider) = serde_json::from_value::<AiProviderKind>(provider_v.clone()) {
                         match self.vault.set_ai_key(provider, None) {
                             Ok(()) => {
+                                self.mark_cloud_dirty();
                                 self.inner.write().unwrap().transient_toast =
                                     Some(format!("Cleared API key for {}", provider.display_name()));
                             }
@@ -2492,6 +2722,71 @@ impl AppState {
                 self.emit_layout_sync();
                 self.emit(HostCommand::SyncChromeUi);
             }
+            "close_devtools" => {
+                let target_tid = msg
+                    .get("tabId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .or_else(|| self.inner.read().unwrap().active_tab_id);
+                if let Some(tid) = target_tid {
+                    {
+                        let mut g = self.inner.write().unwrap();
+                        g.devtools_tabs.remove(&tid);
+                        if g.devtools_rect.map(|(id, _)| id) == Some(tid) {
+                            g.devtools_rect = None;
+                        }
+                    }
+                    self.emit(HostCommand::CloseDevTools { tab_id: tid });
+                    self.emit_layout_sync();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "set_devtools_docked" => {
+                let docked = msg.get("docked").and_then(|v| v.as_bool()).unwrap_or(true);
+                let target_tid = msg
+                    .get("tabId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .or_else(|| self.inner.read().unwrap().active_tab_id);
+                let reopen_rect = {
+                    let mut g = self.inner.write().unwrap();
+                    g.settings.devtools_docked = docked;
+                    if let Some(tid) = target_tid {
+                        if docked {
+                            g.devtools_tabs.insert(tid);
+                            let r = Self::fallback_devtools_rect(
+                                g.stage_rect,
+                                g.settings.devtools_width,
+                            );
+                            Some((tid, true, Some(r)))
+                        } else {
+                            let was_open = g.devtools_tabs.remove(&tid);
+                            if g.devtools_rect.map(|(id, _)| id) == Some(tid) {
+                                g.devtools_rect = None;
+                            }
+                            if was_open {
+                                Some((tid, false, None))
+                            } else {
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                };
+                self.persist_settings();
+                if let Some((tid, next_docked, next_rect)) = reopen_rect {
+                    self.emit(HostCommand::CloseDevTools { tab_id: tid });
+                    self.emit(HostCommand::OpenDevTools {
+                        tab_id: tid,
+                        open_console: false,
+                        docked: next_docked,
+                        dock_rect: next_rect,
+                    });
+                }
+                self.emit_layout_sync();
+                self.emit(HostCommand::SyncChromeUi);
+            }
             "open_little_window" => {
                 let u = msg.get("url").and_then(|v| v.as_str()).unwrap_or("https://www.google.com");
                 self.emit(HostCommand::OpenLittleWindow {
@@ -2572,6 +2867,18 @@ impl AppState {
                 }
             }
             "export_passwords" => {
+                let require_hello = self.inner.read().unwrap().settings.ask_windows_hello_before_filling;
+                let allow = if require_hello && WindowsHelloService::is_available() {
+                    WindowsHelloService::request_verification("Brexzen Search wants to export your saved passwords.").verified
+                } else {
+                    true
+                };
+                if !allow {
+                    self.inner.write().unwrap().transient_toast =
+                        Some("Password export canceled (Windows Hello verification required).".into());
+                    self.emit(HostCommand::SyncChromeUi);
+                    return;
+                }
                 if let Some(path) = rfd::FileDialog::new()
                     .set_file_name("passwords.csv")
                     .add_filter("CSV", &["csv"])
@@ -2976,7 +3283,9 @@ impl AppState {
                 self.persist_all();
                 self.emit(HostCommand::QuitApplication);
             }
-            _ => {}
+            other => {
+                self.handle_cloud_message(other, &msg);
+            }
         }
     }
 }

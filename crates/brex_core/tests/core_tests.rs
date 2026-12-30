@@ -1,6 +1,15 @@
 use brex_core::color::{OkLabColor, OFFICIAL_SPACE_SWATCHES};
 use brex_core::commands::CommandRegistry;
-use brex_core::models::{AppSettings, BookmarkNode, HistoryVisit, SearchEngineKind, SpaceStrength, TabItem, WebmailProvider};
+use brex_core::crypto::{
+    build_security_questions_bundle, compute_secqa_verify_hash, initialize_cloud_envelope,
+    open_cloud_payload, open_local_aead, rotate_envelope_passphrase, seal_cloud_payload,
+    seal_local_aead, unlock_envelope_with_passphrase, unlock_envelope_with_save_code,
+    unwrap_dek_with_secqa, KdfParams, UserSaveCode,
+};
+use brex_core::models::{
+    AppSettings, BookmarkNode, CloudSyncPayloadV1, CredentialRecord, HistoryVisit,
+    PerformanceProfile, SearchEngineKind, SpaceStrength, TabItem, WebmailProvider,
+};
 use brex_core::parsing::{
     Crx3Reader, MarkdownRenderer, MozLz4Codec, NetscapeBookmarksCodec, PasswordCsvCodec,
     RssAtomFeedParser,
@@ -169,4 +178,152 @@ fn parsers_bookmarks_csv_rss_crx_mozlz4() {
     ];
     let decompressed = MozLz4Codec::decompress(&payload).unwrap();
     assert_eq!(decompressed, b"hello");
+}
+
+#[test]
+fn zero_alloc_shield_suffix_and_performance_profiles() {
+    assert!(!ShieldRuleEngine::should_block_request(
+        "https://notdoubleclick.net/pixel.js",
+        Some("example.com"),
+        true,
+        &[]
+    ));
+    assert!(ShieldRuleEngine::should_block_request(
+        "https://stats.doubleclick.net/r.js",
+        Some("example.com"),
+        true,
+        &[]
+    ));
+    assert!(ShieldRuleEngine::should_block_request(
+        "https://www.youtube.com/api/stats/qoe?adformat=preroll",
+        Some("www.youtube.com"),
+        true,
+        &[]
+    ));
+    assert!(!ShieldRuleEngine::should_block_request(
+        "https://www.youtube.com/api/stats/qoe?fmt=137",
+        Some("www.youtube.com"),
+        true,
+        &[]
+    ));
+
+    assert_eq!(PerformanceProfile::LowMemory.max_live_tabs(), 5);
+    assert_eq!(PerformanceProfile::Balanced.max_live_tabs(), 10);
+    assert_eq!(PerformanceProfile::MaxSpeed.max_live_tabs(), 20);
+    assert!(PerformanceProfile::LowMemory.deep_sleep_minutes(false) < PerformanceProfile::MaxSpeed.deep_sleep_minutes(false));
+    assert_eq!(AppSettings::default().performance_profile, PerformanceProfile::Balanced);
+}
+
+#[test]
+fn zero_knowledge_cloud_crypto_and_csv_formula_sanitization() {
+    let (env, dek, save_code) =
+        initialize_cloud_envelope("correct horse battery staple", KdfParams::compact_for_test())
+            .expect("init envelope");
+    assert!(save_code.starts_with("BREX-"));
+    assert!(UserSaveCode::normalize_and_validate(&save_code).is_ok());
+
+    // Simulate single-character typo -> checksum must reject immediately
+    let mut chars: Vec<char> = save_code.chars().collect();
+    let idx = chars.len() - 1;
+    chars[idx] = if chars[idx] == '0' { '1' } else { '0' };
+    let bad_code: String = chars.into_iter().collect();
+    assert!(UserSaveCode::normalize_and_validate(&bad_code).is_err());
+
+    let unwrapped_pass =
+        unlock_envelope_with_passphrase(&env, "correct horse battery staple").expect("pass unlock");
+    assert_eq!(*unwrapped_pass, *dek);
+    assert!(unlock_envelope_with_passphrase(&env, "wrong-passphrase").is_err());
+
+    let unwrapped_code = unlock_envelope_with_save_code(&env, &save_code).expect("code unlock");
+    assert_eq!(*unwrapped_code, *dek);
+
+    let rotated = rotate_envelope_passphrase(
+        &env,
+        &unwrapped_code,
+        "new strong passphrase 99",
+        KdfParams::compact_for_test(),
+    )
+    .expect("rotate passphrase");
+    assert_eq!(
+        *unlock_envelope_with_passphrase(&rotated, "new strong passphrase 99").unwrap(),
+        *dek
+    );
+
+    let mut payload = CloudSyncPayloadV1::default();
+    payload.schema_version = 1;
+    payload.credentials = Some(vec![CredentialRecord {
+        id: Uuid::new_v4(),
+        host: "example.com".into(),
+        username: "=cmd|'/C calc'!A0".into(),
+        password: "super-secret-password".into(),
+        created_utc: Utc::now(),
+        last_used_utc: Utc::now(),
+    }]);
+    let sealed = seal_cloud_payload(
+        &dek,
+        "sub-user-123",
+        7,
+        &env.key_id,
+        "dev-1",
+        "Workstation",
+        &payload,
+    )
+    .expect("seal payload");
+    assert_ne!(sealed.ciphertext_b64, "");
+    assert!(!sealed.ciphertext_b64.contains("super-secret-password"));
+
+    let restored: CloudSyncPayloadV1 = open_cloud_payload(&dek, &sealed).expect("open payload");
+    assert_eq!(restored.credentials.as_ref().unwrap()[0].password, "super-secret-password");
+
+    let mut tampered = sealed.clone();
+    tampered.aad = "sub-attacker:v7:brex-e2ee-v1".into();
+    assert!(open_cloud_payload::<CloudSyncPayloadV1>(&dek, &tampered).is_err());
+
+    // Local BRX2 AES-256-GCM helper
+    let local_sealed = seal_local_aead(&dek, b"local-vault-secret").expect("local seal");
+    assert_eq!(open_local_aead(&dek, &local_sealed).unwrap(), b"local-vault-secret");
+
+    // Zero-knowledge Security Questions wrapping & answer normalization
+    let questions = vec![
+        "What was your first pet's name?".to_string(),
+        "In what city were you born?".to_string(),
+    ];
+    let answers = vec!["Fluffy".to_string(), "New York".to_string()];
+    let secqa_bundle = build_security_questions_bundle(
+        &dek,
+        &env.key_id,
+        &questions,
+        &answers,
+        KdfParams::compact_for_test(),
+    )
+    .expect("build secqa");
+    let mixed_case_answers = vec!["  fluffy ".to_string(), "new   YORK ".to_string()];
+    let (_, check_hash) = compute_secqa_verify_hash(
+        &mixed_case_answers,
+        &secqa_bundle.qa_salt_b64,
+        &secqa_bundle.kdf,
+    )
+    .expect("verify hash");
+    assert_eq!(check_hash, secqa_bundle.qa_verify_hash_b64);
+    let unwrapped_qa = unwrap_dek_with_secqa(
+        &secqa_bundle.qa_wrapped_dek_b64,
+        &secqa_bundle.qa_salt_b64,
+        &secqa_bundle.kdf,
+        &mixed_case_answers,
+    )
+    .expect("unwrap with normalized answers");
+    assert_eq!(*unwrapped_qa, *dek);
+    assert!(
+        unwrap_dek_with_secqa(
+            &secqa_bundle.qa_wrapped_dek_b64,
+            &secqa_bundle.qa_salt_b64,
+            &secqa_bundle.kdf,
+            &vec!["wrong".to_string(), "answers".to_string()],
+        )
+        .is_err()
+    );
+
+    // CSV formula neutralization
+    let csv = PasswordCsvCodec::export(payload.credentials.as_ref().unwrap());
+    assert!(csv.contains("'=cmd|'/C calc'!A0"));
 }

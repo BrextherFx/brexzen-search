@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   Bookmark,
+  Code2,
   Columns2,
   Copy,
   Layers,
@@ -17,7 +18,6 @@ import {
   Shield,
   Sparkles,
   Square,
-  User,
   X,
 } from 'lucide-react';
 import { Favicon } from '../../components/Favicon';
@@ -81,6 +81,19 @@ export function TopBar() {
   const displayAddr = activeTab?.url
     ? docAddr || (isLiveWebUrl(activeTab.url) ? activeHost || activeTab.url : activeTab.url)
     : 'Search or enter website…';
+  const cleanPageTitle =
+    activeTab?.url &&
+    isLiveWebUrl(activeTab.url) &&
+    activeTab.title &&
+    activeTab.title.trim() &&
+    activeTab.title.trim() !== 'New Tab' &&
+    activeTab.title.trim() !== activeTab.url &&
+    activeTab.title.trim() !== displayAddr
+      ? activeTab.title.trim()
+      : '';
+  const devtoolsOpenOnActive = Boolean(
+    activeTab?.id && snapshot.devtoolsTabs?.includes(activeTab.id),
+  );
 
   return (
     <>
@@ -205,7 +218,15 @@ export function TopBar() {
               )}
 
               <span className="page-toolbar-text" style={{ color: activeTab?.url ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                {displayAddr}
+                {cleanPageTitle ? (
+                  <>
+                    <span className="page-toolbar-host">{displayAddr}</span>
+                    <span className="page-toolbar-sep">/</span>
+                    <span className="page-toolbar-title">{cleanPageTitle}</span>
+                  </>
+                ) : (
+                  displayAddr
+                )}
               </span>
               {!activeTab?.url && <kbd className="topbar-kbd">Ctrl L</kbd>}
 
@@ -307,9 +328,22 @@ export function TopBar() {
             <Palette size={14} style={{ color: activeSpace?.colourHex }} />
           </button>
 
+          {activeTab && isLiveWebUrl(activeTab.url) && (
+            <button
+              className={`icon-btn topbar-devtools-btn ${devtoolsOpenOnActive ? 'is-active' : ''}`}
+              title="Developer Tools (F12)"
+              aria-label="Developer Tools"
+              onClick={() =>
+                postToHost({ type: 'trigger_command', commandId: 'view.inspector' })
+              }
+            >
+              <Code2 size={14} />
+            </button>
+          )}
+
           {settings.aiEnabled && (
             <button
-              className={`icon-btn ${settings.showSidePanel ? 'is-active' : ''}`}
+              className={`topbar-ai-btn ${settings.showSidePanel ? 'is-active' : ''}`}
               title="AI Assistant (Ctrl+Shift+A)"
               onClick={() =>
                 postToHost({
@@ -318,7 +352,8 @@ export function TopBar() {
                 })
               }
             >
-              <Sparkles size={14} />
+              <Sparkles size={13.5} />
+              <span className="topbar-ai-label">Chat</span>
             </button>
           )}
 
@@ -346,15 +381,37 @@ export function TopBar() {
             <Layers size={14} />
           </button>
 
-          {!settings.hideProfileButton && (
-            <button
-              className={`icon-btn ${modal === 'profiles' ? 'is-active' : ''}`}
-              title="Profiles & Member ID"
-              onClick={() => openModal('profiles')}
-            >
-              <User size={14} />
-            </button>
-          )}
+          {!settings.hideProfileButton && (() => {
+            const prof = snapshot.profiles.find((p) => p.id === snapshot.activeProfileId);
+            const cs = snapshot.cloudSync;
+            const displayName = (settings.memberFirstName || prof?.name || 'Profile').trim();
+            const initial = (displayName.charAt(0) || 'B').toUpperCase();
+            return (
+              <button
+                className={`profile-topbar-pill ${modal === 'profiles' ? 'is-active' : ''}`}
+                title="Profiles, Cloud Sync & Member ID"
+                onClick={() => openModal('profiles')}
+              >
+                <span className="profile-topbar-avatar">{initial}</span>
+                {cs?.signedIn ? (
+                  <>
+                    <span className="profile-topbar-name">{displayName}</span>
+                    <span className="profile-topbar-sep">·</span>
+                    <span className="profile-topbar-status">
+                      {cs.syncing ? 'Syncing' : cs.unlocked ? 'Synced' : 'Locked'}
+                    </span>
+                    <span
+                      className={`profile-sync-dot ${
+                        cs.syncing ? 'is-syncing' : cs.unlocked ? 'is-online' : 'is-locked'
+                      }`}
+                    />
+                  </>
+                ) : (
+                  <span className="profile-topbar-name">{displayName}</span>
+                )}
+              </button>
+            );
+          })()}
 
           <div className="window-btns">
             <button

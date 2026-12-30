@@ -51,11 +51,35 @@ class WebViewHostManager(
     private val appCtx = appContext.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pool = ConcurrentHashMap<String, WebView>()
+    private val accessOrder = ConcurrentHashMap<String, Long>()
     private val currentDocHosts = ConcurrentHashMap<String, String>()
     private val lastLoadedUrls = ConcurrentHashMap<String, String>()
     private val activeEvalDeferreds = ConcurrentHashMap<String, MutableList<CompletableDeferred<Result<String>>>>()
     private val pendingReadyWaiters = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val desktopAgents = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    companion object {
+        private const val MAX_LIVE_WEBVIEWS = 5
+    }
+
+    private fun pauseOtherWebViews(activePaneKey: String) {
+        for ((key, wv) in pool) {
+            if (key == activePaneKey) {
+                runCatching { wv.onResume() }
+            } else if (!key.startsWith("${activePaneKey.substringBefore('_')}_")) {
+                runCatching { wv.onPause() }
+            }
+        }
+    }
+
+    private fun evictIfOverLimit(keepPaneKey: String) {
+        if (pool.size < MAX_LIVE_WEBVIEWS) return
+        val victim = accessOrder.entries
+            .filter { it.key != keepPaneKey && pool.containsKey(it.key) }
+            .minByOrNull { it.value }
+            ?.key ?: return
+        destroyPane(victim)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun obtainWebView(
@@ -65,8 +89,10 @@ class WebViewHostManager(
         targetUrl: String,
         isSecondaryPane: Boolean = false,
     ): WebView {
+        accessOrder[paneKey] = System.nanoTime()
         val existing = pool[paneKey]
         if (existing != null) {
+            pauseOtherWebViews(paneKey)
             (existing.context as? MutableContextWrapper)?.baseContext = hostContext
             if (targetUrl.isNotBlank() && !targetUrl.startsWith("brex://")) {
                 val nextHost = UrlClassifier.extractHost(targetUrl)
@@ -79,6 +105,9 @@ class WebViewHostManager(
             }
             return existing
         }
+
+        evictIfOverLimit(paneKey)
+        pauseOtherWebViews(paneKey)
 
         val wrapper = MutableContextWrapper(hostContext)
         val wv = WebView(wrapper).apply {
@@ -225,6 +254,14 @@ class WebViewHostManager(
         wv.settings.javaScriptEnabled = wantJs
         wv.settings.javaScriptCanOpenWindowsAutomatically = !wantPopupsBlocked
         wv.settings.userAgentString = if (desktop) desktopAgents else null
+        wv.settings.mixedContentMode = if (s.httpsFirst && s.blockMixedContent) {
+            WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        } else {
+            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            wv.settings.safeBrowsingEnabled = true
+        }
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, wantCookies)
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
@@ -454,6 +491,7 @@ class WebViewHostManager(
             }
         }
         val wv = pool.remove(paneKey)
+        accessOrder.remove(paneKey)
         currentDocHosts.remove(paneKey)
         lastLoadedUrls.remove(paneKey)
         if (wv != null) {
@@ -494,6 +532,7 @@ class WebViewHostManager(
             it.destroy()
         }
         pool.clear()
+        accessOrder.clear()
         currentDocHosts.clear()
         lastLoadedUrls.clear()
     }

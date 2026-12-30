@@ -1,4 +1,4 @@
-import type { TabItem } from '../types/browser';
+import type { DownloadState, TabItem } from '../types/browser';
 
 export function hostOf(url: string | null | undefined): string {
   if (!url) return '';
@@ -158,4 +158,39 @@ export function documentDisplayAddress(url: string | null | undefined): string |
     }
   }
   return null;
+}
+
+export function isDownloadInFlight(state: DownloadState): boolean {
+  return (
+    state === 'downloading' ||
+    state === 'pausing' ||
+    state === 'paused' ||
+    state === 'resuming' ||
+    state === 'stalled'
+  );
+}
+
+export function isDownloadPaused(state: DownloadState): boolean {
+  return state === 'paused' || state === 'pausing';
+}
+
+export function downloadStateLabel(state: DownloadState): string {
+  switch (state) {
+    case 'downloading':
+      return 'Downloading';
+    case 'pausing':
+      return 'Pausing';
+    case 'paused':
+      return 'Paused';
+    case 'resuming':
+      return 'Resuming';
+    case 'completed':
+      return 'Completed';
+    case 'failed':
+      return 'Failed';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'stalled':
+      return 'Stalled';
+  }
 }

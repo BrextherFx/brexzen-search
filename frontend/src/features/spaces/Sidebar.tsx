@@ -31,7 +31,7 @@ import { ArcProgressBar } from '../../components/ArcProgressBar';
 import { Favicon } from '../../components/Favicon';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
-import { appAssetUrl, hostOf, isLiveWebUrl, tabDisplayTitle } from '../../utils/browser';
+import { appAssetUrl, hostOf, isDownloadInFlight, isDownloadPaused, isLiveWebUrl, tabDisplayTitle } from '../../utils/browser';
 import { TabRow } from '../tabs/TabRow';
 
 export function Sidebar() {
@@ -70,7 +70,7 @@ export function Sidebar() {
 
   const folded = snapshot.sidebarFolded && !snapshot.sidebarRevealed;
   const iconsOnly = settings.tabsLayout === 'icons' || (snapshot.sidebarFolded && settings.foldToIconsOnly);
-  const activeDl = snapshot.downloads.find((d) => d.state === 'downloading' || d.state === 'resuming');
+  const activeDl = snapshot.downloads.find((d) => isDownloadInFlight(d.state));
 
   const activeHost = hostOf(activeTab?.url);
   const duskDisabledForHost = activeHost
@@ -83,26 +83,44 @@ export function Sidebar() {
   );
   const tabById = new Map(snapshot.tabs.map((t) => [t.id, t]));
 
-  const beginSidebarResize = (e: React.MouseEvent) => {
+  const beginSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     resizerActive.current = true;
+    document.documentElement.classList.add('is-resizing');
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Best-effort capture
+    }
+  };
+
+  const moveSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizerActive.current) return;
     const isRight = settings.tabsLayout === 'right';
-    const onMove = (me: MouseEvent) => {
-      if (!resizerActive.current) return;
-      const raw = isRight ? window.innerWidth - me.clientX : me.clientX;
-      const w = Math.max(176, Math.min(440, raw));
-      document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
-    };
-    const onUp = (ue: MouseEvent) => {
-      resizerActive.current = false;
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      const raw = isRight ? window.innerWidth - ue.clientX : ue.clientX;
-      const w = Math.max(176, Math.min(440, raw));
-      postToHost({ type: 'update_settings', patch: { sidebarWidth: w } });
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    const raw = isRight ? window.innerWidth - e.clientX : e.clientX;
+    const w = Math.round(Math.max(176, Math.min(440, raw)));
+    document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
+    window.dispatchEvent(new Event('brex:layout-dirty'));
+  };
+
+  const endSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizerActive.current) return;
+    resizerActive.current = false;
+    document.documentElement.classList.remove('is-resizing');
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore if detached
+    }
+    const isRight = settings.tabsLayout === 'right';
+    const raw = isRight ? window.innerWidth - e.clientX : e.clientX;
+    const w = Math.round(Math.max(176, Math.min(440, raw)));
+    document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
+    window.dispatchEvent(new Event('brex:layout-dirty'));
+    postToHost({ type: 'update_settings', patch: { sidebarWidth: w } });
   };
 
   if (iconsOnly) {
@@ -868,13 +886,45 @@ export function Sidebar() {
       {/* Download progress mini track */}
       {activeDl && (
         <div
-          style={{ padding: '4px 10px', cursor: 'pointer' }}
+          className="sidebar-dl-track"
+          style={{ padding: '5px 10px', cursor: 'pointer' }}
           onClick={() => openModal('downloads')}
         >
-          <div style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
               {activeDl.fileName}
             </span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 20, height: 20 }}
+                title={isDownloadPaused(activeDl.state) ? 'Resume download' : 'Pause download'}
+                aria-label={isDownloadPaused(activeDl.state) ? 'Resume download' : 'Pause download'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  postToHost({
+                    type: isDownloadPaused(activeDl.state) ? 'download_resume' : 'download_pause',
+                    id: activeDl.id,
+                  });
+                }}
+              >
+                {isDownloadPaused(activeDl.state) ? <Play size={11} /> : <Pause size={11} />}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 20, height: 20 }}
+                title="Cancel download"
+                aria-label="Cancel download"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  postToHost({ type: 'download_cancel', id: activeDl.id });
+                }}
+              >
+                <X size={11} />
+              </button>
+            </div>
           </div>
           <ArcProgressBar
             completedBytes={activeDl.completedBytes}
@@ -1007,7 +1057,16 @@ export function Sidebar() {
         </div>
       </div>
 
-      <div className="sidebar-resizer" onMouseDown={beginSidebarResize} />
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize Sidebar"
+        onPointerDown={beginSidebarResize}
+        onPointerMove={moveSidebarResize}
+        onPointerUp={endSidebarResize}
+        onPointerCancel={endSidebarResize}
+      />
     </aside>
   );
 }

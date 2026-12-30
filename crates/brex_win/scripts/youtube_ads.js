@@ -1,10 +1,10 @@
 (() => {
   if (window.__searchYoutubeAds) return;
   window.__searchYoutubeAds = { enabled: true };
+  if (!/(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$/i.test(location.hostname)) return;
 
   const cleanYouTube = () => {
     if (!window.__searchYoutubeAds.enabled) return;
-    if (!/(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$/i.test(location.hostname)) return;
 
     const skip = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
     if (skip) skip.click();

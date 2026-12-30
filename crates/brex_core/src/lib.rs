@@ -1,5 +1,6 @@
 pub mod color;
 pub mod commands;
+pub mod crypto;
 pub mod documents;
 pub mod excel_eval;
 pub mod models;

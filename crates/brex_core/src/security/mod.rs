@@ -72,6 +72,39 @@ const BLOCKED_DOMAINS: &[&str] = &[
 ];
 
 impl ShieldRuleEngine {
+    fn blocked_domain_set() -> &'static HashSet<&'static str> {
+        static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        SET.get_or_init(|| BLOCKED_DOMAINS.iter().copied().collect())
+    }
+
+    /// Zero-allocation subdomain suffix match (`sub.ads.doubleclick.net` -> checks `sub.ads.doubleclick.net`,
+    /// `ads.doubleclick.net`, `doubleclick.net`, `net`). Host must already be ASCII lowercase.
+    #[inline]
+    pub fn host_in_domain_set(host: &str, set: &HashSet<&'static str>) -> bool {
+        if set.contains(host) {
+            return true;
+        }
+        let bytes = host.as_bytes();
+        for (idx, &b) in bytes.iter().enumerate() {
+            if b == b'.' {
+                if let Some(tail) = host.get(idx + 1..) {
+                    if set.contains(tail) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    #[inline]
+    fn ascii_eq_ignore_case_ends_with(host: &str, suffix: &str) -> bool {
+        host.eq_ignore_ascii_case(suffix)
+            || (host.len() > suffix.len()
+                && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'
+                && host[host.len() - suffix.len()..].eq_ignore_ascii_case(suffix))
+    }
+
     pub fn should_block_request(
         request_url: &str,
         document_host: Option<&str>,
@@ -90,50 +123,67 @@ impl ShieldRuleEngine {
         let Ok(uri) = Url::parse(request_url) else {
             return false;
         };
-        let Some(req_host) = uri.host_str().map(|s| s.to_ascii_lowercase()) else {
+        let Some(raw_host) = uri.host_str() else {
             return false;
         };
-        if req_host.is_empty() {
+        if raw_host.is_empty() {
             return false;
         }
-
-        let path_and_query = match uri.query() {
-            Some(q) => format!("{}?{}", uri.path(), q),
-            None => uri.path().to_string(),
-        };
+        let req_host = raw_host.to_ascii_lowercase();
 
         if let Some(doc_h) = document_host {
             if !doc_h.is_empty() && req_host.eq_ignore_ascii_case(doc_h) {
                 return Self::is_youtube_host(&req_host)
-                    && Self::is_youtube_ad_telemetry_path(&path_and_query);
+                    && Self::is_youtube_ad_telemetry_parts(uri.path(), uri.query());
             }
         }
 
-        for domain in BLOCKED_DOMAINS {
-            if req_host == *domain || req_host.ends_with(&format!(".{domain}")) {
-                return true;
-            }
+        if Self::host_in_domain_set(&req_host, Self::blocked_domain_set()) {
+            return true;
         }
 
-        Self::is_youtube_host(&req_host) && Self::is_youtube_ad_telemetry_path(&path_and_query)
+        Self::is_youtube_host(&req_host)
+            && Self::is_youtube_ad_telemetry_parts(uri.path(), uri.query())
     }
 
+    #[inline]
     pub fn is_youtube_host(host: &str) -> bool {
-        let h = host.to_ascii_lowercase();
-        h == "youtube.com"
-            || h.ends_with(".youtube.com")
-            || h == "youtube-nocookie.com"
-            || h.ends_with(".youtube-nocookie.com")
+        Self::ascii_eq_ignore_case_ends_with(host, "youtube.com")
+            || Self::ascii_eq_ignore_case_ends_with(host, "youtube-nocookie.com")
     }
 
-    fn is_youtube_ad_telemetry_path(path_and_query: &str) -> bool {
-        let low = path_and_query.to_ascii_lowercase();
-        low.starts_with("/api/stats/ads")
-            || low.starts_with("/pagead/")
-            || low.starts_with("/ptracking")
-            || low.starts_with("/get_midroll_info")
-            || low.starts_with("/youtubei/v1/player/ad_break")
-            || (low.starts_with("/api/stats/qoe") && low.contains("adformat="))
+    #[inline]
+    fn ascii_starts_with_ignore_case(haystack: &str, prefix: &str) -> bool {
+        haystack.len() >= prefix.len()
+            && haystack
+                .get(..prefix.len())
+                .map(|s| s.eq_ignore_ascii_case(prefix))
+                .unwrap_or(false)
+    }
+
+    #[inline]
+    fn ascii_contains_ignore_case(haystack: &str, needle: &str) -> bool {
+        if needle.is_empty() {
+            return true;
+        }
+        if haystack.len() < needle.len() {
+            return false;
+        }
+        haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+    }
+
+    #[inline]
+    fn is_youtube_ad_telemetry_parts(path: &str, query: Option<&str>) -> bool {
+        Self::ascii_starts_with_ignore_case(path, "/api/stats/ads")
+            || Self::ascii_starts_with_ignore_case(path, "/pagead/")
+            || Self::ascii_starts_with_ignore_case(path, "/ptracking")
+            || Self::ascii_starts_with_ignore_case(path, "/get_midroll_info")
+            || Self::ascii_starts_with_ignore_case(path, "/youtubei/v1/player/ad_break")
+            || (Self::ascii_starts_with_ignore_case(path, "/api/stats/qoe")
+                && query.map(|q| Self::ascii_contains_ignore_case(q, "adformat=")).unwrap_or(false))
     }
 
     pub fn build_cosmetic_hide_css(host: &str) -> String {

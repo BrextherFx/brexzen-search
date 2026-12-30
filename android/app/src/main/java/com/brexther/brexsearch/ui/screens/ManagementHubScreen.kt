@@ -79,6 +79,7 @@ import com.brexther.brexsearch.BuildConfig
 import com.brexther.brexsearch.core.UpdateState
 import com.brexther.brexsearch.core.UrlClassifier
 import com.brexther.brexsearch.model.AiProviderKind
+import com.brexther.brexsearch.model.AppSettings
 import com.brexther.brexsearch.model.ManagementSection
 import com.brexther.brexsearch.model.NavigationLayout
 import com.brexther.brexsearch.model.SearchEngine
@@ -178,6 +179,9 @@ fun ManagementHubScreen(
                                 }
                                 ToggleManageRow("HTTPS-First Upgrades", "Upgrades insecure HTTP URLs cleanly", settings.httpsFirst) { v ->
                                     vm.updateSettings { it.copy(httpsFirst = v) }
+                                }
+                                ToggleManageRow("Block Mixed HTTP Content", "Disallow HTTP subresources inside HTTPS pages", settings.blockMixedContent) { v ->
+                                    vm.updateSettings { it.copy(blockMixedContent = v) }
                                 }
                                 ToggleManageRow("Popup & Window Guard", "Block unsolicited scripted popups", settings.blockPopups) { v ->
                                     vm.updateSettings { it.copy(blockPopups = v) }
@@ -501,10 +505,16 @@ fun ManagementHubScreen(
                                             Text(dl.fileName, fontWeight = FontWeight.Bold)
                                             Text("${dl.status} · ${dl.mimeType}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        TextButton(onClick = { vm.openDownloadEntry(context, dl) }) {
-                                            Text("Open")
+                                        if (dl.status.equals("Downloading", ignoreCase = true)) {
+                                            TextButton(onClick = { vm.cancelDownload(context, dl) }) {
+                                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        } else {
+                                            TextButton(onClick = { vm.openDownloadEntry(context, dl) }) {
+                                                Text("Open")
+                                            }
                                         }
-                                        IconButton(onClick = { vm.removeDownloadRecord(dl.id) }) {
+                                        IconButton(onClick = { vm.removeDownloadRecord(context, dl) }) {
                                             Icon(Icons.Rounded.Delete, null)
                                         }
                                     }
@@ -548,6 +558,14 @@ fun ManagementHubScreen(
                             }
                         } else {
                             item {
+                                OutlinedButton(
+                                    onClick = { vm.cloudLockVault() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Lock Vault & Clear Decryption Key")
+                                }
+                            }
+                            item {
                                 var dom by remember { mutableStateOf("") }
                                 var user by remember { mutableStateOf("") }
                                 var pass by remember { mutableStateOf("") }
@@ -581,9 +599,7 @@ fun ManagementHubScreen(
                                             Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
                                         }
                                         IconButton(onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Password", pw.password))
-                                            vm.showToast("Copied password")
+                                            vm.copyPasswordWithAutoClear(context, pw.password)
                                         }) {
                                             Icon(Icons.Rounded.ContentCopy, null)
                                         }
@@ -593,6 +609,16 @@ fun ManagementHubScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    ManagementSection.CLOUD_SYNC -> {
+                        item {
+                            CloudSyncSectionContent(
+                                state = state,
+                                settings = settings,
+                                vm = vm,
+                            )
                         }
                     }
 
@@ -992,4 +1018,303 @@ private fun generateStrongPassword(length: Int = 18): String {
     val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*"
     val rng = SecureRandom()
     return (1..length).map { chars[rng.nextInt(chars.length)] }.joinToString("")
+}
+
+@Composable
+private fun CloudSyncSectionContent(
+    state: BrowserUiState,
+    settings: AppSettings,
+    vm: BrowserViewModel,
+) {
+    val context = LocalContext.current
+    val cs = state.cloudSyncStatus
+    var authTab by remember { mutableStateOf(0) } // 0 = Sign In, 1 = Create Profile, 2 = Forgot Password
+    var emailDraft by remember(cs.email) { mutableStateOf(cs.email) }
+    var accPass by remember { mutableStateOf("") }
+    var confirmCode by remember { mutableStateOf("") }
+    var forgotOtpSent by remember { mutableStateOf(false) }
+    var masterPass by remember { mutableStateOf("") }
+    var unlockCode by remember { mutableStateOf("") }
+    var useCodeUnlock by remember { mutableStateOf(false) }
+    var rememberDev by remember { mutableStateOf(true) }
+    var q1Idx by remember { mutableStateOf(0) }
+    var q2Idx by remember { mutableStateOf(1) }
+    var a1 by remember { mutableStateOf("") }
+    var a2 by remember { mutableStateOf("") }
+    var showDevEndpoint by remember { mutableStateOf(false) }
+    var epDraft by remember(cs.endpoint) { mutableStateOf(settings.cloudSyncEndpoint) }
+
+    val qPresets = remember {
+        listOf(
+            "What city did you grow up in?",
+            "What was your first pet's name?",
+            "What was the name of your first school?",
+            "What is your favorite book or movie?",
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Header matching Demo 3: Live Profile Sync Status + Connected Devices
+        SectionBlock("Cloud Profile & Sync") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = settings.identity.firstName.ifBlank { cs.email.substringBefore('@').ifBlank { "Profile" } },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = if (cs.signedIn) "${cs.email} · Rev #${cs.revision}" else "Sign in once to sync everywhere",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    color = if (cs.unlocked) Color(0x1E4CC38A) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Text(
+                        text = when {
+                            cs.syncing -> "Syncing"
+                            cs.unlocked -> "Live Sync ON"
+                            cs.signedIn -> "Locked"
+                            else -> "Local"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (cs.unlocked) Color(0xFF4CC38A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            if (!cs.lastError.isNullOrBlank()) {
+                Text(cs.lastError, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+            }
+
+            if (cs.signedIn && cs.connectedDevices.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Connected Devices", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { vm.cloudRefreshDevices() }) { Text("Refresh", fontSize = 12.sp) }
+                }
+                cs.connectedDevices.forEach { dev ->
+                    val isSelf = dev.deviceId == cs.deviceId
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isSelf) "${dev.deviceName} (This Device)" else dev.deviceName,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = "${dev.platform} · ${dev.engine}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (!isSelf) {
+                                TextButton(onClick = { vm.cloudRevokeDevice(dev.deviceId) }) {
+                                    Text("Revoke", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error)
+                                }
+                            } else {
+                                Text("Online", fontSize = 11.sp, color = Color(0xFF4CC38A))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (cs.unlocked) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.cloudSyncNow() }, modifier = Modifier.weight(1f)) {
+                        Text(if (cs.syncing) "Syncing…" else "Restore All Data & Sync Now")
+                    }
+                    OutlinedButton(onClick = { vm.cloudSignOut() }) { Text("Sign Out") }
+                }
+            } else if (cs.signedIn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.cloudLockVault() }, modifier = Modifier.weight(1f)) { Text("Lock") }
+                    OutlinedButton(onClick = { vm.cloudSignOut() }, modifier = Modifier.weight(1f)) { Text("Sign Out") }
+                }
+            }
+        }
+
+        if (!state.cloudSaveCodeReveal.isNullOrBlank()) {
+            val code = state.cloudSaveCodeReveal
+            SectionBlock("Emergency User Save Code") {
+                Text("Optional offline recovery code alongside Email OTP + Security Questions:", fontSize = 12.sp)
+                Text(code, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("User Save Code", code))
+                        vm.showToast("Save Code copied")
+                    }, modifier = Modifier.weight(1f)) { Text("Copy") }
+                    OutlinedButton(onClick = { vm.ackCloudSaveCode() }) { Text("Dismiss") }
+                }
+            }
+        }
+
+        if (!cs.signedIn && !cs.pendingConfirmation) {
+            SectionBlock("Profile Login, Creation & OTP Recovery") {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Sign In", "Create Profile", "Forgot Password").forEachIndexed { idx, lbl ->
+                        FilterChip(
+                            selected = authTab == idx,
+                            onClick = { authTab = idx },
+                            label = { Text(lbl, fontSize = 11.5.sp) },
+                        )
+                    }
+                }
+                OutlinedTextField(emailDraft, { emailDraft = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (authTab != 2) {
+                    OutlinedTextField(
+                        accPass,
+                        { accPass = it },
+                        label = { Text(if (authTab == 1) "Create Password (12+ chars)" else "Account Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        enabled = !cs.syncing && emailDraft.contains("@"),
+                        onClick = {
+                            if (authTab == 0) vm.cloudSignIn("", emailDraft, accPass)
+                            else vm.cloudRegister("", emailDraft, accPass)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (authTab == 0) "Sign In & Auto-Restore" else "Create Profile & Send OTP")
+                    }
+                } else {
+                    Button(
+                        enabled = emailDraft.contains("@"),
+                        onClick = {
+                            vm.cloudForgotPassword("", emailDraft)
+                            forgotOtpSent = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Send 6-Digit Reset OTP") }
+                    if (forgotOtpSent) {
+                        OutlinedTextField(confirmCode, { confirmCode = it }, label = { Text("6-Digit Email OTP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(accPass, { accPass = it }, label = { Text("New Password (12+ chars)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(a1, { a1 = it }, label = { Text("Security Answer 1") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(a2, { a2 = it }, label = { Text("Security Answer 2") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(
+                            enabled = confirmCode.length == 6 && accPass.length >= 12,
+                            onClick = { vm.cloudRecoverWithOtpAndSecQa("", emailDraft, confirmCode, accPass, listOf(a1, a2)) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Verify OTP + Questions & Restore") }
+                    }
+                }
+            }
+        } else if (cs.pendingConfirmation && !cs.signedIn) {
+            SectionBlock("Verify 6-Digit Email OTP") {
+                OutlinedTextField(confirmCode, { confirmCode = it }, label = { Text("6-Digit OTP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.cloudResendCode("", emailDraft) }, modifier = Modifier.weight(1f)) { Text("Resend") }
+                    Button(onClick = { vm.cloudConfirm("", emailDraft, confirmCode, accPass) }, modifier = Modifier.weight(1.4f)) { Text("Verify & Sign In") }
+                }
+            }
+        } else if (!cs.envelopeInitialized) {
+            SectionBlock("Set Security Questions & Initialize Vault") {
+                OutlinedTextField(masterPass, { masterPass = it }, label = { Text("Vault Passphrase (8+ chars)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(a1, { a1 = it }, label = { Text(qPresets[q1Idx]) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(a2, { a2 = it }, label = { Text(qPresets[q2Idx]) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(
+                    onClick = {
+                        vm.cloudSetupVault(masterPass, rememberDev, listOf(qPresets[q1Idx], qPresets[q2Idx]), listOf(a1, a2))
+                        masterPass = ""
+                        a1 = ""
+                        a2 = ""
+                    },
+                    enabled = masterPass.length >= 8,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Enable Live Cloud Sync") }
+            }
+        } else if (!cs.unlocked) {
+            SectionBlock("Unlock Cloud Vault") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !useCodeUnlock, onClick = { useCodeUnlock = false }, label = { Text("Passphrase") })
+                    FilterChip(selected = useCodeUnlock, onClick = { useCodeUnlock = true }, label = { Text("Save Code") })
+                }
+                if (!useCodeUnlock) {
+                    OutlinedTextField(masterPass, { masterPass = it }, label = { Text("Passphrase") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { vm.cloudUnlock(masterPass, false, rememberDev); masterPass = "" }, modifier = Modifier.fillMaxWidth()) { Text("Unlock & Sync") }
+                } else {
+                    OutlinedTextField(unlockCode, { unlockCode = it }, label = { Text("BREX-XXXX-... Save Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { vm.cloudUnlock(unlockCode, true, rememberDev); unlockCode = "" }, modifier = Modifier.fillMaxWidth()) { Text("Restore via Save Code") }
+                }
+            }
+        } else {
+            SectionBlock("Cloud Recovery Security Questions") {
+                Text(
+                    if (cs.hasSecurityQuestions) "Two Argon2id-encrypted recovery questions saved on cloud." else "Add 2 security questions for instant OTP password recovery.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(a1, { a1 = it }, label = { Text(qPresets[q1Idx]) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(a2, { a2 = it }, label = { Text(qPresets[q2Idx]) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(
+                    enabled = a1.trim().length >= 2 && a2.trim().length >= 2,
+                    onClick = {
+                        vm.cloudSaveSecurityQuestions(listOf(qPresets[q1Idx], qPresets[q2Idx]), listOf(a1.trim(), a2.trim()))
+                        a1 = ""
+                        a2 = ""
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (cs.hasSecurityQuestions) "Update Security Questions" else "Save Security Questions") }
+            }
+        }
+
+        SectionBlock("Synced Automatically") {
+            ToggleManageRow("History & Open Tabs", "Live timeline & non-private tabs", settings.cloudSyncHistoryRules) { v ->
+                vm.updateSettings { it.copy(cloudSyncHistoryRules = v) }
+            }
+            ToggleManageRow("Passwords Vault & AI Keys", "E2EE encrypted credentials", settings.cloudSyncPasswords) { v ->
+                vm.updateSettings { it.copy(cloudSyncPasswords = v) }
+            }
+            ToggleManageRow("Spaces, Bookmarks & Member ID", "Workspaces, Favorites & Pass card", settings.cloudSyncSpacesBookmarks) { v ->
+                vm.updateSettings { it.copy(cloudSyncSpacesBookmarks = v && true, cloudSyncProfile = v) }
+            }
+            ToggleManageRow("Shield Rules & Preferences", "Filter lists, search engine & look", settings.cloudSyncProfile) { v ->
+                vm.updateSettings { it.copy(cloudSyncProfile = v) }
+            }
+            TextButton(onClick = { showDevEndpoint = !showDevEndpoint }) {
+                Text(if (showDevEndpoint) "Hide Developer Server Override" else "Developer: Custom Sync Server URL")
+            }
+            if (showDevEndpoint) {
+                OutlinedTextField(
+                    value = epDraft,
+                    onValueChange = { epDraft = it },
+                    label = { Text("Custom AWS Sync URL (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = { vm.updateSettings { it.copy(cloudSyncEndpoint = epDraft.trim().trimEnd('/')) }; vm.showToast("Saved server override") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Save Server Override") }
+            }
+        }
+    }
 }

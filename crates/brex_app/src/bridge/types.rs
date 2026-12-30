@@ -1,6 +1,6 @@
 //! Core bridge DTOs, window/host command enums, and mutable BrowserState schema.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use brex_core::models::{
     AppSettings, ArchivedTab, ArcSetupSnapshot, ExtensionInfo, KeywordShortcut, Profile,
@@ -10,6 +10,7 @@ use brex_core::search::OmniboxSuggestion;
 use brex_data::importers::{DetectedBrowserSource, ImportPreview};
 use brex_services::ai::AiChatMessage;
 use brex_services::lifecycle::AppReleaseInfo;
+use brex_services::sync::CloudSyncPublicStatus;
 use brex_win::ipc::AgentPageSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -99,6 +100,11 @@ pub enum HostCommand {
     OpenDevTools {
         tab_id: Uuid,
         open_console: bool,
+        docked: bool,
+        dock_rect: Option<RectSpec>,
+    },
+    CloseDevTools {
+        tab_id: Uuid,
     },
     ExportTabPdf {
         tab_id: Uuid,
@@ -121,6 +127,7 @@ pub enum HostCommand {
         panes: Vec<PaneBoundsSpec>,
         peek: Option<(String, RectSpec)>,
         side_panel: Option<(String, RectSpec)>,
+        devtools: Option<(Uuid, RectSpec)>,
         modal_hides_tabs: bool,
         cutouts: Vec<RectSpec>,
     },
@@ -134,6 +141,10 @@ pub enum HostCommand {
     OpenFloatWindow {
         url: String,
         title: String,
+    },
+    ControlDownload {
+        download_id: Uuid,
+        action: brex_core::models::DownloadControlAction,
     },
     ToggleGlobalLauncher,
     WindowAction(WindowCmd),
@@ -278,6 +289,8 @@ pub struct BrowserState {
     pub is_maximized: bool,
     pub stage_rect: RectSpec,
     pub pane_rects: HashMap<Uuid, RectSpec>,
+    pub devtools_tabs: HashSet<Uuid>,
+    pub devtools_rect: Option<(Uuid, RectSpec)>,
     pub shell_cutouts: Vec<RectSpec>,
     pub modal_hides_tabs: bool,
     pub last_page_snapshots: HashMap<Uuid, (String, String, String)>,
@@ -285,6 +298,8 @@ pub struct BrowserState {
     pub sync_last_synced: Option<String>,
     pub sync_last_error: Option<String>,
     pub sync_other_devices: Vec<String>,
+    pub cloud_sync_status: CloudSyncPublicStatus,
+    pub cloud_save_code_reveal: Option<String>,
     pub consent_queue: Vec<PendingConsentModal>,
     pub import_preview_cache: Option<ImportPreview>,
     pub revealed_credentials: HashMap<Uuid, String>,
@@ -316,5 +331,6 @@ impl BrowserState {
         self.consent_queue.clear();
         self.import_preview_cache = None;
         self.revealed_credentials.clear();
+        self.cloud_save_code_reveal = None;
     }
 }

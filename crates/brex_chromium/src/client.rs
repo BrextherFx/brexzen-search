@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{
@@ -5,14 +6,26 @@ use std::sync::{
     Arc, Mutex, RwLock,
 };
 
-use brex_core::models::{DownloadState, PermissionChoice};
+use brex_core::models::{DownloadControlAction, DownloadState, PermissionChoice};
 use brex_core::security::{ClickTrackerStripper, ShieldRuleEngine, UrlClassifier};
 use brex_ipc::{EngineEvent, WebPermissionKind};
 use cef::*;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, ShowWindow, GWL_STYLE, SW_HIDE, WS_CHILD,
+};
+
+pub(crate) fn is_child_hwnd(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        let style = GetWindowLongPtrW(HWND(hwnd as *mut std::ffi::c_void), GWL_STYLE) as u32;
+        (style & WS_CHILD.0) != 0
+    }
+}
 
 use crate::app::{BREX_SHELL_ORIGIN, MSG_PAGE, MSG_SHELL};
 use crate::scheme::{MemoryResourceHandler, SharedAssetRegistry};
@@ -24,6 +37,7 @@ pub enum BrowserRole {
     Peek,
     SidePanel,
     Popup(isize),
+    DevTools(Uuid),
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +88,39 @@ pub struct SharedClientState {
     pub is_shutting_down: Arc<AtomicBool>,
     pub pending_destroy_hwnds: Arc<Mutex<Vec<isize>>>,
     pub cancelled_roles: Arc<Mutex<HashSet<BrowserRole>>>,
+    pub docked_devtools_ids: Arc<Mutex<HashSet<i32>>>,
+    pub pending_download_actions: Arc<Mutex<HashMap<Uuid, DownloadControlAction>>>,
+}
+
+thread_local! {
+    static CEF_DOWNLOAD_CALLBACKS: RefCell<HashMap<Uuid, DownloadItemCallback>> =
+        RefCell::new(HashMap::new());
+}
+
+pub(crate) fn apply_download_control(
+    state: &SharedClientState,
+    download_id: Uuid,
+    action: DownloadControlAction,
+) {
+    let cb_opt = CEF_DOWNLOAD_CALLBACKS.with(|cell| match action {
+        DownloadControlAction::Cancel => cell.borrow_mut().remove(&download_id),
+        DownloadControlAction::Pause | DownloadControlAction::Resume => {
+            cell.borrow().get(&download_id).cloned()
+        }
+    });
+    if let Some(cb) = cb_opt {
+        match action {
+            DownloadControlAction::Cancel => cb.cancel(),
+            DownloadControlAction::Pause => cb.pause(),
+            DownloadControlAction::Resume => cb.resume(),
+        }
+    } else {
+        state
+            .pending_download_actions
+            .lock()
+            .unwrap()
+            .insert(download_id, action);
+    }
 }
 
 impl SharedClientState {
@@ -116,6 +163,25 @@ wrap_life_span_handler! {
                     }
                     return;
                 }
+                if let BrowserRole::DevTools(tab_id) = self.role {
+                    let hwnd = b
+                        .host()
+                        .map(|h| h.window_handle().0 as isize)
+                        .unwrap_or(0);
+                    if hwnd != 0 {
+                        if is_child_hwnd(hwnd) {
+                            self.state.docked_devtools_ids.lock().unwrap().insert(id);
+                            self.state.emit(EngineEvent::WindowResized {
+                                width: 0,
+                                height: 0,
+                                maximized: false,
+                            });
+                        } else {
+                            self.state.emit(EngineEvent::DevToolsPopupCreated { tab_id, hwnd });
+                        }
+                    }
+                    return;
+                }
                 self.state.emit(EngineEvent::WindowResized {
                     width: 0,
                     height: 0,
@@ -127,6 +193,26 @@ wrap_life_span_handler! {
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             match self.role {
                 BrowserRole::Popup(_) => 0,
+                BrowserRole::DevTools(_) => {
+                    let hwnd_raw: isize = browser
+                        .as_ref()
+                        .and_then(|b| b.host())
+                        .map(|h| h.window_handle().0 as isize)
+                        .unwrap_or(0);
+                    if is_child_hwnd(hwnd_raw) {
+                        unsafe {
+                            let _ = ShowWindow(HWND(hwnd_raw as *mut std::ffi::c_void), SW_HIDE);
+                        }
+                        if self.state.is_shutting_down.load(Ordering::SeqCst) {
+                            self.state.pending_destroy_hwnds.lock().unwrap().push(hwnd_raw);
+                        } else {
+                            self.state.emit(EngineEvent::DestroyChildWindow { hwnd: hwnd_raw });
+                        }
+                        1
+                    } else {
+                        0
+                    }
+                }
                 BrowserRole::Tab(_)
                 | BrowserRole::Peek
                 | BrowserRole::SidePanel
@@ -156,9 +242,16 @@ wrap_life_span_handler! {
                 let id = b.identifier();
                 self.state.role_by_id.lock().unwrap().remove(&id);
                 self.state.doc_urls.lock().unwrap().remove(&id);
+                let docked = self.state.docked_devtools_ids.lock().unwrap().remove(&id);
                 let mut map = self.state.browser_map.lock().unwrap();
                 if map.get(&self.role).map(|cur| cur.identifier()) == Some(id) {
                     map.remove(&self.role);
+                }
+                drop(map);
+                if let BrowserRole::DevTools(tab_id) = self.role {
+                    if !self.state.is_shutting_down.load(Ordering::SeqCst) {
+                        self.state.emit(EngineEvent::DevToolsClosed { tab_id, docked });
+                    }
                 }
             }
         }
@@ -217,7 +310,11 @@ wrap_display_handler! {
             if frame.map(|f| f.is_main() != 0).unwrap_or(false) {
                 let url_str = url.map(|u| u.to_string()).unwrap_or_default();
                 if let Some(b) = browser {
-                    self.state.doc_urls.lock().unwrap().insert(b.identifier(), url_str.clone());
+                    let host_only = url::Url::parse(&url_str)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+                        .unwrap_or_default();
+                    self.state.doc_urls.lock().unwrap().insert(b.identifier(), host_only);
                 }
                 if let BrowserRole::Tab(tab_id) = self.role {
                     self.state.emit(EngineEvent::TabAddressChanged {
@@ -228,12 +325,31 @@ wrap_display_handler! {
             }
         }
 
-        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             if let BrowserRole::Tab(tab_id) = self.role {
                 self.state.emit(EngineEvent::TabTitleChanged {
                     tab_id,
                     title: title.map(|t| t.to_string()).unwrap_or_default(),
                 });
+            } else if matches!(self.role, BrowserRole::DevTools(_)) {
+                if let Some(hwnd_raw) = browser
+                    .and_then(|b| b.host())
+                    .map(|h| h.window_handle().0 as isize)
+                    .filter(|&p| p != 0 && !is_child_hwnd(p))
+                {
+                    let sub = title
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "Inspector".to_string());
+                    let full = format!("Brexzen Search DevTools — {sub}");
+                    let wide: Vec<u16> = full.encode_utf16().chain(std::iter::once(0)).collect();
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                            HWND(hwnd_raw as *mut std::ffi::c_void),
+                            windows::core::PCWSTR(wide.as_ptr()),
+                        );
+                    }
+                }
             }
         }
 
@@ -396,30 +512,36 @@ wrap_resource_request_handler! {
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
-            let Some(req) = request else {
-                return ReturnValue::CONTINUE;
-            };
-            let req_url = CefString::from(&req.url()).to_string();
-            let policy = self.state.policy.read().unwrap().clone();
-
             if matches!(self.role, BrowserRole::Shell) {
                 // Shell origin strictly loads brex:// assets and local/https icons
                 return ReturnValue::CONTINUE;
             }
+            let Some(req) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            let req_url = CefString::from(&req.url()).to_string();
 
-            let doc_url = browser
+            let doc_host = browser
                 .and_then(|b| self.state.doc_urls.lock().unwrap().get(&b.identifier()).cloned())
-                .unwrap_or_default();
-            let doc_host = url::Url::parse(&doc_url)
-                .ok()
-                .and_then(|u| u.host_str().map(str::to_string));
+                .filter(|h| !h.is_empty());
 
-            if ShieldRuleEngine::should_block_request(
-                &req_url,
-                doc_host.as_deref(),
-                policy.shield_enabled,
-                &policy.shield_disabled_hosts,
-            ) {
+            let (should_block, strip_tracking, https_first, send_gpc) = {
+                let policy = self.state.policy.read().unwrap();
+                let blocked = ShieldRuleEngine::should_block_request(
+                    &req_url,
+                    doc_host.as_deref(),
+                    policy.shield_enabled,
+                    &policy.shield_disabled_hosts,
+                );
+                (
+                    blocked,
+                    policy.strip_tracking_params,
+                    policy.https_first,
+                    policy.send_gpc,
+                )
+            };
+
+            if should_block {
                 if let BrowserRole::Tab(tab_id) = self.role {
                     self.state.emit(EngineEvent::BlockedTracker {
                         tab_id,
@@ -429,14 +551,14 @@ wrap_resource_request_handler! {
                 return ReturnValue::CANCEL;
             }
 
-            if policy.strip_tracking_params {
+            if strip_tracking {
                 let cleaned = ClickTrackerStripper::strip(&req_url);
                 if cleaned != req_url {
                     req.set_url(Some(&CefString::from(cleaned.as_str())));
                 }
             }
 
-            if policy.https_first && req.resource_type() == cef::ResourceType::MAIN_FRAME {
+            if https_first && req.resource_type() == cef::ResourceType::MAIN_FRAME {
                 let current_u = CefString::from(&req.url()).to_string();
                 let upgraded = UrlClassifier::apply_https_first(&current_u, true);
                 if upgraded != current_u {
@@ -444,7 +566,7 @@ wrap_resource_request_handler! {
                 }
             }
 
-            if policy.send_gpc {
+            if send_gpc {
                 req.set_header_by_name(
                     Some(&CefString::from("Sec-GPC")),
                     Some(&CefString::from("1")),
@@ -571,13 +693,13 @@ wrap_download_handler! {
             &self,
             _browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
+            callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = download_item else { return; };
             let Some(&dl_uuid) = self.state.download_uuids.lock().unwrap().get(&item.id()) else {
                 return;
             };
-            let state = if item.is_complete() != 0 {
+            let mut state = if item.is_complete() != 0 {
                 DownloadState::Completed
             } else if item.is_canceled() != 0 {
                 DownloadState::Cancelled
@@ -588,6 +710,53 @@ wrap_download_handler! {
             } else {
                 DownloadState::Downloading
             };
+            if let Some(cb) = callback {
+                let pending = self
+                    .state
+                    .pending_download_actions
+                    .lock()
+                    .unwrap()
+                    .remove(&dl_uuid);
+                match pending {
+                    Some(DownloadControlAction::Cancel) => {
+                        cb.cancel();
+                        state = DownloadState::Cancelled;
+                    }
+                    Some(DownloadControlAction::Pause) => cb.pause(),
+                    Some(DownloadControlAction::Resume) => cb.resume(),
+                    None => {}
+                }
+                if matches!(
+                    state,
+                    DownloadState::Completed | DownloadState::Cancelled | DownloadState::Failed
+                ) {
+                    CEF_DOWNLOAD_CALLBACKS.with(|cell| {
+                        cell.borrow_mut().remove(&dl_uuid);
+                    });
+                } else {
+                    CEF_DOWNLOAD_CALLBACKS.with(|cell| {
+                        cell.borrow_mut().insert(dl_uuid, cb.clone());
+                    });
+                }
+            } else if matches!(
+                state,
+                DownloadState::Completed | DownloadState::Cancelled | DownloadState::Failed
+            ) {
+                CEF_DOWNLOAD_CALLBACKS.with(|cell| {
+                    cell.borrow_mut().remove(&dl_uuid);
+                });
+            }
+            if matches!(
+                state,
+                DownloadState::Completed | DownloadState::Cancelled | DownloadState::Failed
+            ) {
+                self.state
+                    .pending_download_actions
+                    .lock()
+                    .unwrap()
+                    .remove(&dl_uuid);
+                self.state.download_uuids.lock().unwrap().remove(&item.id());
+            }
             self.state.emit(EngineEvent::DownloadUpdated {
                 download_id: dl_uuid,
                 received_bytes: item.received_bytes(),
@@ -831,9 +1000,12 @@ wrap_focus_handler! {
     }
 }
 
+const MENU_ID_INSPECT: i32 = 26500;
+
 wrap_context_menu_handler! {
     pub struct BrexContextMenuHandler {
         role: BrowserRole,
+        state: SharedClientState,
     }
 
     impl ContextMenuHandler {
@@ -850,7 +1022,40 @@ wrap_context_menu_handler! {
                 if let Some(m) = model {
                     let _ = m.clear();
                 }
+                return;
             }
+            if matches!(self.role, BrowserRole::Tab(_)) {
+                if let Some(m) = model {
+                    if m.count() > 0 {
+                        let _ = m.add_separator();
+                    }
+                    let _ = m.add_item(MENU_ID_INSPECT, Some(&CefString::from("Inspect")));
+                }
+            }
+        }
+
+        fn on_context_menu_command(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            command_id: i32,
+            _event_flags: EventFlags,
+        ) -> i32 {
+            if command_id == MENU_ID_INSPECT {
+                if let BrowserRole::Tab(tab_id) = self.role {
+                    let (inspect_x, inspect_y) = params
+                        .map(|p| (Some(p.xcoord()), Some(p.ycoord())))
+                        .unwrap_or((None, None));
+                    self.state.emit(EngineEvent::DevToolsRequested {
+                        tab_id,
+                        inspect_x,
+                        inspect_y,
+                    });
+                    return 1;
+                }
+            }
+            0
         }
     }
 }
@@ -895,7 +1100,7 @@ wrap_client! {
         }
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            Some(BrexContextMenuHandler::new(self.role))
+            Some(BrexContextMenuHandler::new(self.role, self.state.clone()))
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {

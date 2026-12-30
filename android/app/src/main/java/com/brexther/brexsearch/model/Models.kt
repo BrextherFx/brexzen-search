@@ -251,6 +251,14 @@ data class AppSettings(
     val shieldLevel: ShieldLevel = ShieldLevel.STANDARD,
     val stripClickTrackers: Boolean = true,
     val httpsFirst: Boolean = true,
+    val blockMixedContent: Boolean = true,
+    val clipboardAutoClearSecs: Int = 30,
+    val cloudSyncEnabled: Boolean = false,
+    val cloudSyncEndpoint: String = "",
+    val cloudSyncProfile: Boolean = true,
+    val cloudSyncPasswords: Boolean = true,
+    val cloudSyncSpacesBookmarks: Boolean = true,
+    val cloudSyncHistoryRules: Boolean = true,
     val sendGpcHeader: Boolean = true,
     val blockPopups: Boolean = true,
     val darkenLightPages: Boolean = false,
@@ -272,7 +280,29 @@ data class AppSettings(
     val mcpRequireAuth: Boolean = true,
     val mcpAuthToken: String = "",
     val remoteDebuggingEnabled: Boolean = false,
+    val tabViewMode: TabViewMode = TabViewMode.CARD,
     val identity: MemberIdentity = MemberIdentity(),
+)
+
+enum class TabViewMode(val label: String) {
+    CARD("Card view"),
+    LIST("List view"),
+}
+
+@Serializable
+data class SyncTombstone(
+    val kind: String,
+    val key: String,
+    val deletedUtc: String,
+)
+
+@Serializable
+data class ConnectedDeviceRecord(
+    val deviceId: String,
+    val deviceName: String,
+    val platform: String,
+    val engine: String,
+    val lastSeenUtc: String = "",
 )
 
 @Serializable
@@ -288,6 +318,7 @@ data class PersistedWorkspace(
     val downloads: List<DownloadEntry> = emptyList(),
     val userscripts: List<UserscriptRule> = emptyList(),
     val sitePermissions: List<SitePermissionRule> = emptyList(),
+    val tombstones: List<SyncTombstone> = emptyList(),
 )
 
 enum class ManagementSection(val label: String, val subtitle: String) {
@@ -299,5 +330,6 @@ enum class ManagementSection(val label: String, val subtitle: String) {
     HISTORY("History & Activity", "Search timeline & selective clear"),
     DOWNLOADS("Downloads", "System transfers & file controls"),
     PASSWORDS("Password Vault", "AES-256 encrypted credentials"),
+    CLOUD_SYNC("Cloud Sync & Save Code", "Zero-knowledge AWS sync & recovery"),
     SETTINGS_AI("Settings, AI & Member ID", "Search, Setup Guide, AI keys & backup"),
 }

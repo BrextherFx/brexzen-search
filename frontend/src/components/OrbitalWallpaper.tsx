@@ -126,25 +126,47 @@ function renderPaperGrain(
   }
 }
 
+const orbitalBitmapCache = new Map<string, HTMLCanvasElement>();
+
 export function OrbitalWallpaper({ variant }: { variant: OrbitalVariant }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    let rafId: number | null = null;
+    let lastKey = '';
 
     const paint = () => {
       const parent = canvas.parentElement;
       const w = Math.max(320, parent?.clientWidth || window.innerWidth);
       const h = Math.max(240, parent?.clientHeight || window.innerHeight);
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      const cacheKey = `${variant}:${w}x${h}@${dpr}`;
+      if (cacheKey === lastKey) return;
+      lastKey = cacheKey;
 
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+      const pw = Math.round(w * dpr);
+      const ph = Math.round(h * dpr);
+      canvas.width = pw;
+      canvas.height = ph;
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
 
-      const ctx = canvas.getContext('2d');
+      const targetCtx = canvas.getContext('2d');
+      if (!targetCtx) return;
+
+      const cached = orbitalBitmapCache.get(cacheKey);
+      if (cached) {
+        targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+        targetCtx.drawImage(cached, 0, 0);
+        return;
+      }
+
+      const offscreen = document.createElement('canvas');
+      offscreen.width = pw;
+      offscreen.height = ph;
+      const ctx = offscreen.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -480,15 +502,32 @@ export function OrbitalWallpaper({ variant }: { variant: OrbitalVariant }) {
         ctx.lineWidth = 4;
         ctx.strokeRect(4, 4, w - 8, h - 8);
       }
+
+      if (orbitalBitmapCache.size >= 4) {
+        const oldest = orbitalBitmapCache.keys().next().value;
+        if (oldest !== undefined) orbitalBitmapCache.delete(oldest);
+      }
+      orbitalBitmapCache.set(cacheKey, offscreen);
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.drawImage(offscreen, 0, 0);
+    };
+
+    const schedulePaint = () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        paint();
+      });
     };
 
     paint();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(paint) : null;
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedulePaint) : null;
     if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
-    window.addEventListener('resize', paint);
+    window.addEventListener('resize', schedulePaint);
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       ro?.disconnect();
-      window.removeEventListener('resize', paint);
+      window.removeEventListener('resize', schedulePaint);
     };
   }, [variant]);
 

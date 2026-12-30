@@ -44,22 +44,28 @@
   };
 
   let lastState = '';
-  setInterval(() => {
+  const emitMediaState = () => {
     const m = primaryMedia();
     const state = m ? JSON.stringify({
       type: 'media_state',
       hasMedia: true,
       isVideo: m.tagName === 'VIDEO',
-      playing: !m.paused,
+      playing: !m.paused && !m.ended,
       muted: m.muted,
-      title: document.title,
-      time: Math.floor(m.currentTime || 0),
-      duration: Math.floor(Number.isFinite(m.duration) ? m.duration : 0)
+      title: document.title
     }) : JSON.stringify({ type: 'media_state', hasMedia: false });
 
     if (state !== lastState) {
       lastState = state;
       try { window.brexPage?.postMessage(state); } catch {}
     }
-  }, 1000);
+  };
+
+  for (const ev of ['play', 'pause', 'ended', 'emptied', 'volumechange']) {
+    document.addEventListener(ev, emitMediaState, true);
+  }
+  setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
+    emitMediaState();
+  }, 4000);
 })();

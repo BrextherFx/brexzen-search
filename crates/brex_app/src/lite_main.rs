@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use BrexzenSearch::bridge::{AppState, HostCommand, WindowCmd};
 use BrexzenSearch::webview_lite::WebViewHost;
 use BrexzenSearch::win32::{
-    apply_dwm_appearance, create_main_window, drag_move_window, drag_resize_window,
+    apply_dwm_appearance, create_main_window_with_options, drag_move_window, drag_resize_window,
     enable_per_monitor_v2_dpi, get_client_size, get_window_rect_tuple, is_window_zoomed,
     run_message_loop, wake_window, WindowEvent,
 };
@@ -97,9 +97,10 @@ fn main() {
     }
     if !has_smoke {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = ProtocolRegistrationService::ensure_user_capabilities_registered(
-                &exe.to_string_lossy(),
-            );
+            let exe_str = exe.to_string_lossy().into_owned();
+            tokio::spawn(async move {
+                let _ = ProtocolRegistrationService::ensure_user_capabilities_registered(&exe_str);
+            });
         }
     }
 
@@ -132,9 +133,10 @@ fn main() {
         MaximizeRestore,
     }
 
-    let hwnd = create_main_window(
+    let hwnd = create_main_window_with_options(
         "Brexzen Search Lite",
         saved_rect,
+        false,
         Arc::new(move |ev| match ev {
             WindowEvent::Resized {
                 width,
@@ -441,6 +443,7 @@ fn main() {
 
     let _sync_anchor: Mutex<()> = Mutex::new(());
     if !has_smoke {
+        app.start_auto_cloud_sync_loop("webview2-lite");
         let app_upd = Arc::clone(&app);
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;

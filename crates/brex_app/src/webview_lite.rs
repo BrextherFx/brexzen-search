@@ -7,7 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use brex_core::models::{
-    AppearanceLook, DownloadEntry, DownloadState, PermissionChoice, ProxyMode,
+    AppearanceLook, DownloadControlAction, DownloadEntry, DownloadState, PerformanceProfile,
+    PermissionChoice, ProxyMode,
 };
 use brex_core::parsing::MarkdownRenderer;
 use brex_core::security::{ClickTrackerStripper, PromptInjectionDetector, UrlClassifier};
@@ -18,10 +19,12 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
-    ICoreWebView2Controller2, ICoreWebView2Environment, ICoreWebView2Environment10,
-    ICoreWebView2EnvironmentOptions, ICoreWebView2Settings4, ICoreWebView2_15, ICoreWebView2_16,
-    ICoreWebView2_19, ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_7, ICoreWebView2_8,
-    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_COLOR,
+    ICoreWebView2Controller2, ICoreWebView2DownloadOperation, ICoreWebView2Environment,
+    ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions, ICoreWebView2Settings4,
+    ICoreWebView2_15, ICoreWebView2_16, ICoreWebView2_19, ICoreWebView2_3, ICoreWebView2_4,
+    ICoreWebView2_7, ICoreWebView2_8, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+    COREWEBVIEW2_COLOR, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED,
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,
     COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
     COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
     COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -82,7 +85,10 @@ struct TabWebView {
     wv: ICoreWebView2,
     hwnd: Option<HWND>,
     loaded_url: String,
+    loaded_host: String,
     low_mem: bool,
+    suspended: bool,
+    hidden_since: Option<std::time::Instant>,
     last_rgn: Option<(i32, i32, i32)>,
 }
 
@@ -94,6 +100,11 @@ struct AuxiliaryWebView {
     visible: bool,
     creating: bool,
     last_rgn: Option<(i32, i32, i32)>,
+}
+
+thread_local! {
+    static LITE_DOWNLOADS: RefCell<HashMap<Uuid, ICoreWebView2DownloadOperation>> =
+        RefCell::new(HashMap::new());
 }
 
 pub struct PopupHostWindow {
@@ -116,6 +127,7 @@ pub struct WebViewHost {
     side_panel_aux: AuxiliaryWebView,
     last_panes: Vec<PaneBoundsSpec>,
     last_modal_hides: bool,
+    last_look: Option<AppearanceLook>,
     last_visible_live_tab: Option<Uuid>,
     last_preview_capture: HashMap<Uuid, std::time::Instant>,
     last_redirect_guard: HashMap<Uuid, String>,
@@ -156,6 +168,7 @@ impl WebViewHost {
             },
             last_panes: Vec::new(),
             last_modal_hides: false,
+            last_look: None,
             last_visible_live_tab: None,
             last_preview_capture: HashMap::new(),
             last_redirect_guard: HashMap::new(),
@@ -180,14 +193,22 @@ impl WebViewHost {
                 .to_string_lossy()
                 .into_owned();
             let g = h.app.inner.read().unwrap();
+            let perf = g.settings.performance_profile;
+            let cache_bytes = match perf {
+                PerformanceProfile::LowMemory => 33_554_432,
+                PerformanceProfile::Balanced => 67_108_864,
+                PerformanceProfile::MaxSpeed => 134_217_728,
+            };
             let mut args = vec![
                 "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion,DirectCompositionUseNV12DecodeSwapChain".to_string(),
-                "--disable-backgrounding-occluded-windows".to_string(),
-                "--disable-renderer-backgrounding".to_string(),
                 "--disable-direct-composition-video-overlays".to_string(),
-                "--enable-features=QuickIntensiveWakeUpThrottlingAfterLoading".to_string(),
+                "--enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,BackForwardCache".to_string(),
+                "--process-per-site".to_string(),
+                "--no-pings".to_string(),
+                "--disable-domain-reliability".to_string(),
                 "--autoplay-policy=document-user-activation-required".to_string(),
-                "--renderer-process-limit=10".to_string(),
+                format!("--disk-cache-size={cache_bytes}"),
+                format!("--renderer-process-limit={}", perf.renderer_process_limit()),
             ];
             if let Some(debug_port) = g.remote_debug_active_port {
                 args.push(format!("--remote-debugging-port={debug_port}"));
@@ -461,7 +482,13 @@ impl WebViewHost {
 
         let stream = unsafe { SHCreateMemStream(Some(&bytes))? };
         let headers = HSTRING::from(format!(
-            "Content-Type: {mime}\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *"
+            "Content-Type: {mime}\r\n\
+             Cache-Control: no-cache\r\n\
+             Access-Control-Allow-Origin: https://brex.internal\r\n\
+             Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'\r\n\
+             X-Content-Type-Options: nosniff\r\n\
+             X-Frame-Options: DENY\r\n\
+             Referrer-Policy: no-referrer"
         ));
         unsafe {
             env.CreateWebResourceResponse(&stream, 200, w!("OK"), PCWSTR(headers.as_ptr()))
@@ -825,11 +852,14 @@ impl WebViewHost {
                     (g.settings.look, g.settings.glass_enabled, g.settings.glass_style)
                 };
                 apply_dwm_appearance(self.hwnd_main, look, glass, style);
-                if let Some(ref ctrl) = self.chrome_ctrl {
-                    Self::apply_controller_background(ctrl, look);
-                }
-                for tw in self.tabs.values() {
-                    Self::apply_controller_background(&tw.ctrl, look);
+                if self.last_look != Some(look) {
+                    self.last_look = Some(look);
+                    if let Some(ref ctrl) = self.chrome_ctrl {
+                        Self::apply_controller_background(ctrl, look);
+                    }
+                    for tw in self.tabs.values() {
+                        Self::apply_controller_background(&tw.ctrl, look);
+                    }
                 }
                 self.push_chrome_state();
             }
@@ -1002,16 +1032,14 @@ impl WebViewHost {
                     }
                 }
             }
-            HostCommand::OpenDevTools {
-                tab_id,
-                open_console: _,
-            } => {
+            HostCommand::OpenDevTools { tab_id, .. } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     unsafe {
                         let _ = tw.wv.OpenDevToolsWindow();
                     }
                 }
             }
+            HostCommand::CloseDevTools { .. } => {}
             HostCommand::ExportTabPdf { tab_id, dest_path } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     if let Ok(wv7) = tw.wv.cast::<ICoreWebView2_7>() {
@@ -1052,11 +1080,14 @@ impl WebViewHost {
                         Self::set_webview_memory_target(&tw.wv, true);
                         tw.low_mem = true;
                     }
-                    if let Ok(wv3) = tw.wv.cast::<ICoreWebView2_3>() {
-                        unsafe {
-                            let _ = wv3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(
-                                |_, _| Ok(()),
-                            )));
+                    if !tw.suspended {
+                        tw.suspended = true;
+                        if let Ok(wv3) = tw.wv.cast::<ICoreWebView2_3>() {
+                            unsafe {
+                                let _ = wv3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(
+                                    |_, _| Ok(()),
+                                )));
+                            }
                         }
                     }
                 }
@@ -1067,9 +1098,12 @@ impl WebViewHost {
                         Self::set_webview_memory_target(&tw.wv, false);
                         tw.low_mem = false;
                     }
-                    if let Ok(wv3) = tw.wv.cast::<ICoreWebView2_3>() {
-                        unsafe {
-                            let _ = wv3.Resume();
+                    if tw.suspended {
+                        tw.suspended = false;
+                        if let Ok(wv3) = tw.wv.cast::<ICoreWebView2_3>() {
+                            unsafe {
+                                let _ = wv3.Resume();
+                            }
                         }
                     }
                 }
@@ -1078,6 +1112,7 @@ impl WebViewHost {
                 panes,
                 peek,
                 side_panel,
+                devtools: _,
                 modal_hides_tabs,
                 cutouts: _,
             } => {
@@ -1095,6 +1130,26 @@ impl WebViewHost {
             }
             HostCommand::OpenFloatWindow { url, title } => {
                 self.open_auxiliary_window(url, title, true, false);
+            }
+            HostCommand::ControlDownload {
+                download_id,
+                action,
+            } => {
+                let op_opt = LITE_DOWNLOADS.with(|cell| match action {
+                    DownloadControlAction::Cancel => cell.borrow_mut().remove(&download_id),
+                    DownloadControlAction::Pause | DownloadControlAction::Resume => {
+                        cell.borrow().get(&download_id).cloned()
+                    }
+                });
+                if let Some(op) = op_opt {
+                    unsafe {
+                        let _ = match action {
+                            DownloadControlAction::Cancel => op.Cancel(),
+                            DownloadControlAction::Pause => op.Pause(),
+                            DownloadControlAction::Resume => op.Resume(),
+                        };
+                    }
+                }
             }
             HostCommand::ToggleGlobalLauncher => {
                 self.toggle_launcher();
@@ -1489,8 +1544,20 @@ impl WebViewHost {
         reload_from_origin: bool,
     ) {
         if let Some(tw) = self.tabs.get_mut(&tab_id) {
+            if tw.suspended {
+                tw.suspended = false;
+                if let Ok(wv3) = tw.wv.cast::<ICoreWebView2_3>() {
+                    unsafe {
+                        let _ = wv3.Resume();
+                    }
+                }
+            }
             if reload_from_origin || (!url.is_empty() && tw.loaded_url != url) {
                 tw.loaded_url = url.to_string();
+                tw.loaded_host = url::Url::parse(url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+                    .unwrap_or_default();
                 let h = HSTRING::from(url);
                 unsafe {
                     let _ = tw.wv.Navigate(PCWSTR(h.as_ptr()));
@@ -1509,8 +1576,16 @@ impl WebViewHost {
         };
         self.creating_tabs.insert(tab_id, true);
 
-        // Cap live WebView2 controllers at 16 to prevent unbounded renderer RAM growth
-        if self.tabs.len() >= 16 {
+        // Cap live WebView2 controllers according to PerformanceProfile to bound renderer RAM growth
+        let max_live = self
+            .app
+            .inner
+            .read()
+            .unwrap()
+            .settings
+            .performance_profile
+            .max_live_tabs();
+        if self.tabs.len() >= max_live {
             let victim = {
                 let g = self.app.inner.read().unwrap();
                 let mut candidates: Vec<(Uuid, chrono::DateTime<Utc>)> = self
@@ -1636,14 +1711,15 @@ impl WebViewHost {
                         let mut uri_raw = PWSTR::null();
                         if req.Uri(&mut uri_raw).is_ok() {
                             let req_url = take_pwstr(uri_raw);
-                            let doc_url = host_net
+                            let doc_host = host_net
                                 .try_borrow()
                                 .ok()
-                                .and_then(|h| h.tabs.get(&tab_id).map(|t| t.loaded_url.clone()))
-                                .unwrap_or_default();
-                            let doc_host = url::Url::parse(&doc_url)
-                                .ok()
-                                .and_then(|u| u.host_str().map(str::to_string));
+                                .and_then(|h| {
+                                    h.tabs
+                                        .get(&tab_id)
+                                        .map(|t| t.loaded_host.clone())
+                                        .filter(|s| !s.is_empty())
+                                });
                             let (should_block, send_gpc) =
                                 app_net.should_block_request(&req_url, doc_host.as_deref());
                             if should_block {
@@ -1772,6 +1848,10 @@ impl WebViewHost {
                             if let Ok(mut hs) = host_src.try_borrow_mut() {
                                 if let Some(tw) = hs.tabs.get_mut(&tab_id) {
                                     tw.loaded_url = u.clone();
+                                    tw.loaded_host = url::Url::parse(&u)
+                                        .ok()
+                                        .and_then(|p| p.host_str().map(str::to_ascii_lowercase))
+                                        .unwrap_or_default();
                                 }
                             }
                             if let Some(t) = app_src.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -2190,6 +2270,9 @@ impl WebViewHost {
                             );
                         }
                         app_dl.emit(HostCommand::SyncChromeUi);
+                        LITE_DOWNLOADS.with(|cell| {
+                            cell.borrow_mut().insert(dl_id, op.clone());
+                        });
 
                         let mut t_dl = 0i64;
                         let app_prog = Arc::clone(&app_dl);
@@ -2201,7 +2284,7 @@ impl WebViewHost {
                                     let _ = d.BytesReceived(&mut rec);
                                     let _ = d.TotalBytesToReceive(&mut tot);
                                     if let Some(entry) = app_prog.inner.write().unwrap().snapshot.downloads.iter_mut().find(|e| e.id == dl_id) {
-                                        entry.completed_bytes = rec.max(0) as u64;
+                                        entry.completed_bytes = entry.completed_bytes.max(rec.max(0) as u64);
                                         if tot > 0 {
                                             entry.total_bytes = tot as u64;
                                         }
@@ -2219,14 +2302,42 @@ impl WebViewHost {
                                 if let Some(d) = op_opt {
                                     let mut st = Default::default();
                                     let _ = d.State(&mut st);
+                                    let mut reason = Default::default();
+                                    if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                                        let _ = d.InterruptReason(&mut reason);
+                                    }
+                                    if st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
+                                        || (st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED
+                                            && reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED)
+                                    {
+                                        LITE_DOWNLOADS.with(|cell| {
+                                            cell.borrow_mut().remove(&dl_id);
+                                        });
+                                    }
                                     if let Some(entry) = app_st.inner.write().unwrap().snapshot.downloads.iter_mut().find(|e| e.id == dl_id) {
                                         entry.state = match st {
                                             x if x == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => {
                                                 entry.completed_bytes = entry.total_bytes.max(entry.completed_bytes);
                                                 DownloadState::Completed
                                             }
-                                            x if x == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => DownloadState::Failed,
-                                            _ => DownloadState::Downloading,
+                                            x if x == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => {
+                                                if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED
+                                                    || entry.state == DownloadState::Cancelled
+                                                {
+                                                    DownloadState::Cancelled
+                                                } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED {
+                                                    DownloadState::Paused
+                                                } else {
+                                                    DownloadState::Failed
+                                                }
+                                            }
+                                            _ => {
+                                                if entry.state == DownloadState::Cancelled {
+                                                    DownloadState::Cancelled
+                                                } else {
+                                                    DownloadState::Downloading
+                                                }
+                                            }
                                         };
                                     }
                                     app_st.persist_snapshot();
@@ -2368,13 +2479,20 @@ impl WebViewHost {
                 &mut tok,
             );
 
+            let initial_host = url::Url::parse(initial_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+                .unwrap_or_default();
             let child_hwnd = host_rc.borrow().find_untracked_child_hwnd();
             let tw = TabWebView {
                 ctrl,
                 wv: wv.clone(),
                 hwnd: child_hwnd,
                 loaded_url: initial_url.to_string(),
+                loaded_host: initial_host,
                 low_mem: false,
+                suspended: false,
+                hidden_since: None,
                 last_rgn: None,
             };
             host_rc.borrow_mut().tabs.insert(tab_id, tw);
@@ -2474,6 +2592,27 @@ impl WebViewHost {
             }
         }
 
+        let (max_warm_hidden, protected_ids): (usize, std::collections::HashSet<Uuid>) = {
+            let g = self.app.inner.read().unwrap();
+            let mut prot = std::collections::HashSet::new();
+            if let Some(aid) = active_tid {
+                prot.insert(aid);
+                if let Some(sid) = g.snapshot.tabs.iter().find(|t| t.id == aid).and_then(|t| t.split_id) {
+                    if let Some(sp) = g.snapshot.splits.iter().find(|s| s.id == sid) {
+                        prot.extend(sp.tab_ids.iter().copied());
+                    }
+                }
+            }
+            for t in &g.snapshot.tabs {
+                if t.is_playing_audio || t.has_unsaved_draft || t.is_agent_owned || t.keep_awake {
+                    prot.insert(t.id);
+                }
+            }
+            (g.settings.performance_profile.max_warm_hidden_tabs(), prot)
+        };
+
+        let mut warm_hidden_candidates: Vec<(Uuid, std::time::Instant)> = Vec::new();
+        let now_inst = std::time::Instant::now();
         for (&tid, tw) in &mut self.tabs {
             unsafe {
                 if !hide_tabs_now && !errored_tabs.contains(&tid) {
@@ -2496,6 +2635,13 @@ impl WebViewHost {
                             Self::set_webview_memory_target(&tw.wv, false);
                             tw.low_mem = false;
                         }
+                        if tw.suspended {
+                            tw.suspended = false;
+                            if let Ok(wv3) = tw.wv.cast::<ICoreWebView2_3>() {
+                                let _ = wv3.Resume();
+                            }
+                        }
+                        tw.hidden_since = None;
                         let _ = tw.ctrl.SetIsVisible(true);
                         continue;
                     }
@@ -2504,6 +2650,26 @@ impl WebViewHost {
                 if !tw.low_mem {
                     Self::set_webview_memory_target(&tw.wv, true);
                     tw.low_mem = true;
+                }
+                let hs = *tw.hidden_since.get_or_insert(now_inst);
+                if !tw.suspended && !protected_ids.contains(&tid) {
+                    warm_hidden_candidates.push((tid, hs));
+                }
+            }
+        }
+        if warm_hidden_candidates.len() > max_warm_hidden {
+            warm_hidden_candidates.sort_by_key(|&(_, ts)| ts);
+            let excess = warm_hidden_candidates.len() - max_warm_hidden;
+            for (vid, _) in warm_hidden_candidates.into_iter().take(excess) {
+                if let Some(tw) = self.tabs.get_mut(&vid) {
+                    tw.suspended = true;
+                    if let Ok(wv3) = tw.wv.cast::<ICoreWebView2_3>() {
+                        unsafe {
+                            let _ = wv3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(
+                                |_, _| Ok(()),
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -2935,6 +3101,8 @@ impl WebViewHost {
             (true, false, false, 0x51) => { app.execute_command("app.quit"); true } // Ctrl+Q
             (false, false, false, 0x7A) => { app.execute_command("view.fullScreen"); true } // F11
             (false, false, false, 0x7B) => { app.execute_command("view.inspector"); true } // F12
+            (true, true, false, 0x49) => { app.execute_command("view.inspector"); true } // Ctrl+Shift+I
+            (true, true, false, 0x4A) => { app.execute_command("view.console"); true } // Ctrl+Shift+J
             (false, false, true, 0x25) => { app.execute_command("view.back"); true } // Alt+Left
             (false, false, true, 0x27) => { app.execute_command("view.forward"); true } // Alt+Right
             (true, false, false, k @ 0x31..=0x38) => {

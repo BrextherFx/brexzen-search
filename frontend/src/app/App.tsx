@@ -7,6 +7,7 @@ import {
 } from '../components/FloatingOverlays';
 import { ResizeHandles } from '../components/ResizeHandles';
 import { AiSidePanel } from '../features/ai/AiSidePanel';
+import { DevToolsDockPanel } from '../features/appearance/DevToolsDockPanel';
 import { StageSurface } from '../features/appearance/StageSurface';
 import { TopBar } from '../features/appearance/TopBar';
 import { Sidebar } from '../features/spaces/Sidebar';
@@ -15,7 +16,7 @@ import { TabContextMenu } from '../features/tabs/TabContextMenu';
 import { useLayoutGeometrySync } from '../hooks/useLayoutGeometrySync';
 import { attachHostBridge, postToHost } from '../services/ipc';
 import { useBrowserStore } from '../stores/browserStore';
-import { isLauncherMode } from '../utils/browser';
+import { isLauncherMode, isLiveWebUrl } from '../utils/browser';
 
 const DecksStudioModal = lazy(() =>
   import('../features/decks/DecksStudioModal').then((m) => ({ default: m.DecksStudioModal })),
@@ -76,27 +77,43 @@ export function App() {
     return detach;
   }, [applyHostMessage]);
 
-  // Apply native glass look & OKLab Space wash tokens to <html>
+  // Apply native glass look & OKLab Space wash tokens to <html> only when visual tokens change
+  const s = snapshot?.settings;
+  const resolvedWash = snapshot?.resolvedWash;
   useEffect(() => {
-    if (!snapshot) return;
-    const s = snapshot.settings;
+    if (!s) return;
     const isDark =
       s.look === 'dark' ||
       (s.look === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches !== false);
-    document.documentElement.dataset.look = isDark ? 'dark' : 'light';
-    document.documentElement.classList.toggle('reduce-motion', Boolean(s.reduceAnimations));
+    const docEl = document.documentElement;
+    docEl.dataset.look = isDark ? 'dark' : 'light';
+    docEl.classList.toggle('reduce-motion', Boolean(s.reduceAnimations));
+    docEl.classList.toggle('perf-low-memory', s.performanceProfile === 'lowMemory');
 
-    const wash = snapshot.resolvedWash || { startHex: '#151b26', endHex: '#0d1118', opacity: 0.94 };
+    const wash = resolvedWash || { startHex: '#151b26', endHex: '#0d1118', opacity: 0.94 };
     const clearAmt = Math.max(0, Math.min(1, Number(s.glassClear ?? 0.35)));
     const effOp = s.glassEnabled ? Math.max(0.22, Number(wash.opacity) * (1 - clearAmt * 0.62)) : 1.0;
 
-    const rs = document.documentElement.style;
+    const rs = docEl.style;
     rs.setProperty('--wash-a', wash.startHex);
     rs.setProperty('--wash-b', wash.endHex);
     rs.setProperty('--wash-op', String(effOp));
     rs.setProperty('--sidebar-w', `${Math.max(176, Math.min(440, s.sidebarWidth || 232))}px`);
+    rs.setProperty('--devtools-w', `${Math.max(260, Math.min(880, s.devtoolsWidth || 460))}px`);
     rs.setProperty('--sidepanel-w', `${Math.max(260, Math.min(540, s.sidePanelWidth || 340))}px`);
-  }, [snapshot]);
+  }, [
+    s?.look,
+    s?.reduceAnimations,
+    s?.performanceProfile,
+    s?.glassEnabled,
+    s?.glassClear,
+    s?.sidebarWidth,
+    s?.devtoolsWidth,
+    s?.sidePanelWidth,
+    resolvedWash?.startHex,
+    resolvedWash?.endHex,
+    resolvedWash?.opacity,
+  ]);
 
   // Global keyboard shortcuts inside chrome shell
   useEffect(() => {
@@ -193,6 +210,14 @@ export function App() {
           : 'layout-left';
   const cardMode = Boolean(sets?.pageAsCard && (!snapshot?.isFullscreen || sets?.keepCardInFullScreen));
   const folded = Boolean(snapshot?.sidebarFolded && !snapshot?.sidebarRevealed);
+  const activeTab = snapshot?.tabs?.find((t) => t.id === snapshot.activeTabId);
+  const showDockedDevTools = Boolean(
+    activeTab &&
+      !activeTab.isSleeping &&
+      !activeTab.loadError &&
+      isLiveWebUrl(activeTab.url) &&
+      snapshot?.devtoolsTabs?.includes(activeTab.id),
+  );
 
   return (
     <>
@@ -228,6 +253,9 @@ export function App() {
           <DevAndStyleBar />
           <div className="main-body-row">
             <StageSurface stageRef={stageRef} />
+            {showDockedDevTools && activeTab && (
+              <DevToolsDockPanel tabId={activeTab.id} />
+            )}
             <AiSidePanel />
           </div>
         </div>

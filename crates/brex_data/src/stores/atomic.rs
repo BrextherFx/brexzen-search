@@ -36,7 +36,14 @@ impl AtomicJsonStore {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let json = serde_json::to_string_pretty(value)?;
+        let json = serde_json::to_vec(value)?;
+        let _guard = FILE_LOCK.lock().unwrap();
+        // Fast skip when on-disk file already holds identical serialized bytes.
+        if let Ok(existing) = fs::read(path) {
+            if existing == json {
+                return Ok(());
+            }
+        }
         let tmp_name = format!(
             "{}.tmp.{}",
             path.file_name().and_then(|n| n.to_str()).unwrap_or("data"),
@@ -45,14 +52,12 @@ impl AtomicJsonStore {
         let tmp_path = path.with_file_name(tmp_name);
         let bak_path = path.with_extension("bak");
 
-        let _guard = FILE_LOCK.lock().unwrap();
         if path.is_file() {
             let _ = fs::copy(path, &bak_path);
         }
         {
             let mut file = fs::File::create(&tmp_path)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()?;
+            file.write_all(&json)?;
         }
         if fs::rename(&tmp_path, path).is_err() {
             // Fallback on Windows if destination exists cleanly

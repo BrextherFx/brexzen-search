@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Check,
+  Cloud,
   Compass,
   Copy,
   FolderSync,
@@ -21,6 +22,7 @@ import {
 import { UiButton, UiSearchInput } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
 import { BrexMemberIdCard } from '../../components/BrexMemberIdCard';
+import { CloudSyncPanel } from './CloudSyncPanel';
 import { useBrowserStore } from '../../stores/browserStore';
 import { HOME_THEME_PRESETS } from '../../utils/browser';
 
@@ -40,6 +42,7 @@ const SECTIONS = [
   { id: 'tabs', label: 'Tabs', icon: Sliders, keywords: 'sleep archive audio pip tab strip reopen' },
   { id: 'browsing', label: 'Browsing', icon: Compass, keywords: 'links new tab url copy split view pip live feed media controls' },
   { id: 'spaces', label: 'Spaces & Pins', icon: Globe, keywords: 'workspace spaces pins favorite tiles' },
+  { id: 'sync', label: 'Cloud Sync', icon: Cloud, keywords: 'aws sync cloud backup recovery save code passphrase e2ee' },
   { id: 'security', label: 'Passwords', icon: KeyRound, keywords: 'vault password autofill biometric lock agents' },
   { id: 'privacy', label: 'Privacy', icon: Shield, keywords: 'adblock tracker shield telemetry proxy https cache cookies' },
   { id: 'extensions', label: 'Extensions', icon: Puzzle, keywords: 'extensions crx site veil reader boost inspect devtools' },
@@ -725,13 +728,23 @@ export function SettingsPage() {
                     settingKey="sleepIdleTabs"
                   />
                   <SettingSelect
+                    label="Performance & Memory Mode"
+                    value={String(s.performanceProfile || 'balanced')}
+                    settingKey="performanceProfile"
+                    options={[
+                      { value: 'lowMemory', label: 'Memory Saver (Max 5 live tabs, 32 MB cache)' },
+                      { value: 'balanced', label: 'Balanced (Max 10 live tabs, auto-suspend)' },
+                      { value: 'maxSpeed', label: 'Maximum Speed (Max 20 live tabs, 128 MB cache)' },
+                    ]}
+                  />
+                  <SettingSelect
                     label="Tab Sleep Delay"
                     value={s.sleepPace}
                     settingKey="sleepPace"
                     options={[
                       { value: 'never', label: 'Never' },
-                      { value: 'sooner', label: 'Sooner (15m)' },
-                      { value: 'normal', label: 'Normal (45m)' },
+                      { value: 'sooner', label: 'Sooner (10m)' },
+                      { value: 'normal', label: 'Normal (30m / 15m battery)' },
                       { value: 'later', label: 'Later (2h)' },
                     ]}
                   />
@@ -877,6 +890,8 @@ export function SettingsPage() {
               </>
             )}
 
+            {activeSec === 'sync' && <CloudSyncPanel />}
+
             {activeSec === 'privacy' && (
               <>
                 <div className="settings-group">
@@ -902,6 +917,35 @@ export function SettingsPage() {
                       value={s.tryHttpsFirst}
                       settingKey="tryHttpsFirst"
                     />
+                    <SettingToggle
+                      label="Block insecure mixed HTTP content on HTTPS pages"
+                      value={s.blockMixedContent ?? true}
+                      settingKey="blockMixedContent"
+                    />
+                    <div className="setting-row">
+                      <div>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>Clipboard auto-clear timeout</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          Clears copied passwords automatically after delay
+                        </div>
+                      </div>
+                      <select
+                        className="field-select"
+                        style={{ width: 145 }}
+                        value={String(s.clipboardAutoClearSecs ?? 30)}
+                        onChange={(e) =>
+                          postToHost({
+                            type: 'update_settings',
+                            patch: { clipboardAutoClearSecs: parseInt(e.target.value, 10) },
+                          })
+                        }
+                      >
+                        <option value="15">15 seconds</option>
+                        <option value="30">30 seconds</option>
+                        <option value="60">60 seconds</option>
+                        <option value="0">Never</option>
+                      </select>
+                    </div>
                     <SettingSelect
                       label="Proxy Mode"
                       value={s.proxy?.mode || 'system'}
@@ -976,12 +1020,20 @@ export function SettingsPage() {
                       settingKey="codingAgentsEnabled"
                     />
                     <div className="setting-row">
-                      <button
-                        className="btn btn-sm btn-primary"
-                        onClick={() => postToHost({ type: 'navigate', input: 'search://passwords' })}
-                      >
-                        Open Passwords Vault
-                      </button>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          onClick={() => postToHost({ type: 'navigate', input: 'search://passwords' })}
+                        >
+                          Open Passwords Vault
+                        </button>
+                        <button
+                          className="btn btn-sm"
+                          onClick={() => setSection('sync')}
+                        >
+                          Configure AWS Cloud Sync &amp; Save Code
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1617,6 +1669,32 @@ export function SettingsPage() {
                       value={Boolean(s.developerModeLocalSites)}
                       settingKey="developerModeLocalSites"
                     />
+                    <SettingToggle
+                      label="Dock Developer Tools inside browser window"
+                      hint="Pin DevTools alongside the webpage like Dia & Chromium instead of popping a separate window"
+                      value={s.devtoolsDocked !== false}
+                      settingKey="devtoolsDocked"
+                    />
+                    <div className="setting-row" style={{ gap: 10 }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 500, fontSize: 13 }}>Custom Cloud Sync Server Override (HTTPS)</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          Optional self-hosted AWS Sync API URL. Leave blank to use built-in Brexzen Cloud Sync.
+                        </div>
+                      </div>
+                      <input
+                        className="field-input"
+                        style={{ width: 250 }}
+                        placeholder="https://api-id.execute-api.../prod"
+                        defaultValue={s.cloudSyncEndpoint || ''}
+                        onBlur={(e) =>
+                          postToHost({
+                            type: 'update_settings',
+                            patch: { cloudSyncEndpoint: e.target.value.trim() },
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
               </>

@@ -6,8 +6,8 @@ use uuid::Uuid;
 use super::{
     AiProviderKind, AppearanceLook, DownloadsOpening, FastPagesMode, FloatOwn, FloatStyle,
     GlassStyle, GlyphKind, GradientPresetKind, HomeThemeKind, NewTabPlace, PeekClick,
-    ProxySettingsValue, SearchEngineKind, SidebarPosition, SleepPace, SpaceRoute, StickerPackKind,
-    TabLife, TabsLayout, WebmailProvider,
+    PerformanceProfile, ProxySettingsValue, SearchEngineKind, SidebarPosition, SleepPace,
+    SpaceRoute, StickerPackKind, TabLife, TabsLayout, WebmailProvider,
 };
 
 fn default_downloads_folder() -> String {
@@ -132,6 +132,7 @@ pub struct AppSettings {
     pub open_sized_popups_in_small_windows: bool,
     pub sleep_idle_tabs: bool,
     pub sleep_pace: SleepPace,
+    pub performance_profile: PerformanceProfile,
     pub dim_sleeping_tabs: bool,
     pub auto_close_tabs_after: TabLife,
     pub show_tab_shortcut_numbers: bool,
@@ -249,6 +250,8 @@ pub struct AppSettings {
     pub coding_agents_enabled: bool,
     pub test_bench_enabled: bool,
     pub opt_in_email_status: Option<String>,
+    pub devtools_docked: bool,
+    pub devtools_width: f64,
     pub mcp_server_enabled: bool,
     pub mcp_port: u16,
     pub mcp_require_auth: bool,
@@ -261,6 +264,17 @@ pub struct AppSettings {
     pub member_age: String,
     pub member_role: String,
     pub member_id_number: String,
+
+    // Security Hardening & E2EE Cloud Sync
+    pub clipboard_auto_clear_secs: u32,
+    pub block_mixed_content: bool,
+    pub cloud_sync_enabled: bool,
+    pub cloud_sync_endpoint: String,
+    pub cloud_sync_auto: bool,
+    pub cloud_sync_profile: bool,
+    pub cloud_sync_passwords: bool,
+    pub cloud_sync_spaces_bookmarks: bool,
+    pub cloud_sync_history_rules: bool,
 }
 
 impl Default for AppSettings {
@@ -352,6 +366,7 @@ impl Default for AppSettings {
             open_sized_popups_in_small_windows: true,
             sleep_idle_tabs: true,
             sleep_pace: SleepPace::Normal,
+            performance_profile: PerformanceProfile::Balanced,
             dim_sleeping_tabs: true,
             auto_close_tabs_after: TabLife::Never,
             show_tab_shortcut_numbers: true,
@@ -461,6 +476,8 @@ impl Default for AppSettings {
             coding_agents_enabled: false,
             test_bench_enabled: false,
             opt_in_email_status: None,
+            devtools_docked: true,
+            devtools_width: 460.0,
             mcp_server_enabled: false,
             mcp_port: 9229,
             mcp_require_auth: true,
@@ -471,6 +488,15 @@ impl Default for AppSettings {
             member_age: String::new(),
             member_role: String::new(),
             member_id_number: "020037".to_string(),
+            clipboard_auto_clear_secs: 30,
+            block_mixed_content: true,
+            cloud_sync_enabled: false,
+            cloud_sync_endpoint: String::new(),
+            cloud_sync_auto: true,
+            cloud_sync_profile: true,
+            cloud_sync_passwords: true,
+            cloud_sync_spaces_bookmarks: true,
+            cloud_sync_history_rules: true,
             split_opens_search: true,
             new_tab_opens_omnibox: false,
             sidebar_footer_home_bookmarks: false,

@@ -25,7 +25,7 @@ use crate::bridge::{AppState, HostCommand, WindowCmd};
 use crate::ui::{resolve_frontend_asset, SEARCH_ICON_PNG};
 use crate::win32::{
     apply_dwm_appearance, drag_move_window, drag_resize_window, force_redraw_tree, get_client_size,
-    get_window_rect_tuple, schedule_restore_settle, toggle_fullscreen,
+    get_window_rect_tuple, schedule_restore_settle, style_devtools_popup, toggle_fullscreen,
 };
 
 /// Serves embedded browser shell assets (`brex://app/...`) and cached favicons from SQLite.
@@ -129,6 +129,8 @@ pub struct CefBrowserBridge {
     next_eval_id: AtomicU64,
     shell_initialized: bool,
     open_tabs_created: HashMap<Uuid, String>,
+    closing_devtools: std::collections::HashSet<Uuid>,
+    pending_devtools_reopen: HashMap<Uuid, (Option<i32>, Option<i32>, bool, Option<RectBounds>)>,
 }
 
 impl CefBrowserBridge {
@@ -164,6 +166,18 @@ impl CefBrowserBridge {
             next_eval_id: AtomicU64::new(1),
             shell_initialized: false,
             open_tabs_created: HashMap::new(),
+            closing_devtools: std::collections::HashSet::new(),
+            pending_devtools_reopen: HashMap::new(),
+        }
+    }
+
+    #[inline]
+    fn to_ipc_rect(r: crate::bridge::RectSpec) -> RectBounds {
+        RectBounds {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
         }
     }
 
@@ -276,6 +290,63 @@ impl CefBrowserBridge {
                         .map(|s| s.shares_sign_ins)
                         .unwrap_or(true)
                 };
+                if !self.open_tabs_created.contains_key(&tab_id) {
+                    let victim: Option<Uuid> = {
+                        let g = self.app.inner.read().unwrap();
+                        let max_live = g.settings.performance_profile.max_live_tabs();
+                        if self.open_tabs_created.len() >= max_live {
+                            let active_split_id = g
+                                .active_tab_id
+                                .and_then(|aid| g.snapshot.tabs.iter().find(|t| t.id == aid))
+                                .and_then(|t| t.split_id);
+                            let mut candidates: Vec<(Uuid, chrono::DateTime<chrono::Utc>)> = self
+                                .open_tabs_created
+                                .keys()
+                                .filter(|&&id| id != tab_id && Some(id) != g.active_tab_id)
+                                .filter_map(|&id| {
+                                    g.snapshot.tabs.iter().find(|t| t.id == id).and_then(|t| {
+                                        let in_active_split =
+                                            active_split_id.is_some() && t.split_id == active_split_id;
+                                        if !t.is_pinned
+                                            && !t.is_playing_audio
+                                            && !t.has_unsaved_draft
+                                            && !t.is_agent_owned
+                                            && !t.keep_awake
+                                            && !in_active_split
+                                        {
+                                            Some((id, t.last_active_utc))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                })
+                                .collect();
+                            candidates.sort_by_key(|&(_, ts)| ts);
+                            candidates.first().map(|&(id, _)| id)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(vid) = victim {
+                        self.open_tabs_created.remove(&vid);
+                        self.closing_devtools.remove(&vid);
+                        self.pending_devtools_reopen.remove(&vid);
+                        self.cef_host
+                            .execute_command(EngineCommand::SuspendTab { tab_id: vid });
+                        if let Some(t) = self
+                            .app
+                            .inner
+                            .write()
+                            .unwrap()
+                            .snapshot
+                            .tabs
+                            .iter_mut()
+                            .find(|t| t.id == vid)
+                        {
+                            t.is_sleeping = true;
+                        }
+                    }
+                }
                 let storage_key =
                     compute_storage_key(profile_id, space_id, shares_sign_ins, is_private);
                 self.open_tabs_created.insert(tab_id, url.clone());
@@ -291,9 +362,12 @@ impl CefBrowserBridge {
             }
             HostCommand::CloseTabWebView { tab_id } => {
                 self.open_tabs_created.remove(&tab_id);
+                self.closing_devtools.remove(&tab_id);
+                self.pending_devtools_reopen.remove(&tab_id);
                 self.cef_host.execute_command(EngineCommand::CloseTab { tab_id });
             }
             HostCommand::DiscardTabWebView { tab_id } | HostCommand::TrySuspendTab { tab_id } => {
+                self.open_tabs_created.remove(&tab_id);
                 self.cef_host.execute_command(EngineCommand::SuspendTab { tab_id });
             }
             HostCommand::ResumeTab { .. } => {}
@@ -358,12 +432,31 @@ impl CefBrowserBridge {
                 self.cef_host
                     .execute_command(EngineCommand::SetZoom { tab_id, zoom });
             }
-            HostCommand::OpenDevTools { tab_id, .. } => {
-                self.cef_host.execute_command(EngineCommand::OpenDevTools {
-                    tab_id,
-                    inspect_x: None,
-                    inspect_y: None,
-                });
+            HostCommand::OpenDevTools {
+                tab_id,
+                open_console: _,
+                docked,
+                dock_rect,
+            } => {
+                let ipc_rect = dock_rect.map(Self::to_ipc_rect);
+                if self.closing_devtools.contains(&tab_id) {
+                    self.pending_devtools_reopen
+                        .insert(tab_id, (None, None, docked, ipc_rect));
+                } else {
+                    self.cef_host.execute_command(EngineCommand::OpenDevTools {
+                        tab_id,
+                        inspect_x: None,
+                        inspect_y: None,
+                        docked,
+                        dock_rect: ipc_rect,
+                    });
+                }
+            }
+            HostCommand::CloseDevTools { tab_id } => {
+                self.pending_devtools_reopen.remove(&tab_id);
+                self.closing_devtools.insert(tab_id);
+                self.cef_host
+                    .execute_command(EngineCommand::CloseDevTools { tab_id });
             }
             HostCommand::ExportTabPdf { tab_id, dest_path } => {
                 self.cef_host
@@ -376,6 +469,7 @@ impl CefBrowserBridge {
                 panes,
                 peek,
                 side_panel,
+                devtools,
                 modal_hides_tabs,
                 cutouts,
             } => {
@@ -383,50 +477,19 @@ impl CefBrowserBridge {
                     .into_iter()
                     .map(|p| PaneLayoutSpec {
                         tab_id: p.tab_id,
-                        rect: RectBounds {
-                            x: p.rect.x,
-                            y: p.rect.y,
-                            width: p.rect.width,
-                            height: p.rect.height,
-                        },
+                        rect: Self::to_ipc_rect(p.rect),
                         active: p.active,
                     })
                     .collect();
-                let ipc_peek = peek.map(|(u, r)| {
-                    (
-                        u,
-                        RectBounds {
-                            x: r.x,
-                            y: r.y,
-                            width: r.width,
-                            height: r.height,
-                        },
-                    )
-                });
-                let ipc_sp = side_panel.map(|(u, r)| {
-                    (
-                        u,
-                        RectBounds {
-                            x: r.x,
-                            y: r.y,
-                            width: r.width,
-                            height: r.height,
-                        },
-                    )
-                });
-                let ipc_cutouts = cutouts
-                    .into_iter()
-                    .map(|r| RectBounds {
-                        x: r.x,
-                        y: r.y,
-                        width: r.width,
-                        height: r.height,
-                    })
-                    .collect();
+                let ipc_peek = peek.map(|(u, r)| (u, Self::to_ipc_rect(r)));
+                let ipc_sp = side_panel.map(|(u, r)| (u, Self::to_ipc_rect(r)));
+                let ipc_dt = devtools.map(|(tid, r)| (tid, Self::to_ipc_rect(r)));
+                let ipc_cutouts = cutouts.into_iter().map(Self::to_ipc_rect).collect();
                 self.cef_host.execute_command(EngineCommand::UpdateLayout {
                     panes: ipc_panes,
                     peek: ipc_peek,
                     side_panel: ipc_sp,
+                    devtools: ipc_dt,
                     modal_hides_tabs,
                     cutouts: ipc_cutouts,
                 });
@@ -436,6 +499,13 @@ impl CefBrowserBridge {
             }
             HostCommand::OpenLittleWindow { url, .. } | HostCommand::OpenFloatWindow { url, .. } => {
                 self.app.open_or_navigate_tab(&url, true, false, false, None);
+            }
+            HostCommand::ControlDownload {
+                download_id,
+                action,
+            } => {
+                self.cef_host
+                    .execute_command(EngineCommand::ControlDownload { download_id, action });
             }
             HostCommand::ToggleGlobalLauncher => {
                 unsafe {
@@ -921,11 +991,15 @@ impl CefBrowserBridge {
                     .iter_mut()
                     .find(|d| d.id == download_id)
                 {
-                    d.completed_bytes = received_bytes.max(0) as u64;
+                    d.completed_bytes = d.completed_bytes.max(received_bytes.max(0) as u64);
                     d.total_bytes = (total_bytes.max(0) as u64).max(d.total_bytes);
-                    d.state = state;
+                    if d.state != brex_core::models::DownloadState::Cancelled
+                        || state == brex_core::models::DownloadState::Cancelled
+                    {
+                        d.state = state;
+                    }
                     persist = matches!(
-                        state,
+                        d.state,
                         brex_core::models::DownloadState::Completed
                             | brex_core::models::DownloadState::Cancelled
                             | brex_core::models::DownloadState::Failed
@@ -1152,6 +1226,80 @@ impl CefBrowserBridge {
                     self.app.emit(HostCommand::SyncChromeUi);
                 }
             }
+            EngineEvent::DevToolsPopupCreated { tab_id: _, hwnd } => {
+                let target = HWND(hwnd as *mut std::ffi::c_void);
+                let look = self.app.inner.read().unwrap().settings.look;
+                style_devtools_popup(target, self.hwnd_main, look);
+            }
+            EngineEvent::DevToolsClosed { tab_id, docked } => {
+                self.closing_devtools.remove(&tab_id);
+                if let Some((inspect_x, inspect_y, next_docked, next_rect)) =
+                    self.pending_devtools_reopen.remove(&tab_id)
+                {
+                    self.cef_host.execute_command(EngineCommand::OpenDevTools {
+                        tab_id,
+                        inspect_x,
+                        inspect_y,
+                        docked: next_docked,
+                        dock_rect: next_rect,
+                    });
+                } else if docked {
+                    let changed = {
+                        let mut g = self.app.inner.write().unwrap();
+                        let removed = g.devtools_tabs.remove(&tab_id);
+                        if g.devtools_rect.map(|(id, _)| id) == Some(tab_id) {
+                            g.devtools_rect = None;
+                        }
+                        removed
+                    };
+                    if changed {
+                        self.app.emit_layout_sync();
+                        self.app.emit(HostCommand::SyncChromeUi);
+                    }
+                }
+            }
+            EngineEvent::DevToolsRequested {
+                tab_id,
+                inspect_x,
+                inspect_y,
+            } => {
+                let (docked, dock_rect) = {
+                    let mut g = self.app.inner.write().unwrap();
+                    let docked = g.settings.devtools_docked;
+                    let rect = if docked {
+                        g.devtools_tabs.insert(tab_id);
+                        let r = g
+                            .devtools_rect
+                            .and_then(|(id, r)| if id == tab_id { Some(r) } else { None })
+                            .unwrap_or_else(|| {
+                                AppState::fallback_devtools_rect(
+                                    g.stage_rect,
+                                    g.settings.devtools_width,
+                                )
+                            });
+                        Some(Self::to_ipc_rect(r))
+                    } else {
+                        None
+                    };
+                    (docked, rect)
+                };
+                if docked {
+                    self.app.emit_layout_sync();
+                    self.app.emit(HostCommand::SyncChromeUi);
+                }
+                if self.closing_devtools.contains(&tab_id) {
+                    self.pending_devtools_reopen
+                        .insert(tab_id, (inspect_x, inspect_y, docked, dock_rect));
+                } else {
+                    self.cef_host.execute_command(EngineCommand::OpenDevTools {
+                        tab_id,
+                        inspect_x,
+                        inspect_y,
+                        docked,
+                        dock_rect,
+                    });
+                }
+            }
             EngineEvent::DestroyChildWindow { hwnd } => {
                 let target = HWND(hwnd as *mut std::ffi::c_void);
                 if !target.0.is_null() && target != self.hwnd_main {
@@ -1214,6 +1362,8 @@ impl CefBrowserBridge {
             (true, false, false, 0x51) => self.app.execute_command("app.quit"),
             (false, false, false, 0x7A) => self.app.execute_command("view.fullScreen"),
             (false, false, false, 0x7B) => self.app.execute_command("view.inspector"),
+            (true, true, false, 0x49) => self.app.execute_command("view.inspector"),
+            (true, true, false, 0x4A) => self.app.execute_command("view.console"),
             (false, false, true, 0x25) => self.app.execute_command("view.back"),
             (false, false, true, 0x27) => self.app.execute_command("view.forward"),
             (true, false, false, k @ 0x31..=0x38) => {

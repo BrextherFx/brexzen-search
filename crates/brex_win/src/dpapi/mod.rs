@@ -225,42 +225,35 @@ pub mod unix_vault {
         }
 
         let key = random_bytes::<32>();
-        if let Ok(mut file) = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .create(true)
             .truncate(true)
             .write(true)
             .mode(0o600)
-            .open(&key_path)
-        {
-            file.write_all(&key)?;
-            return Ok(key);
-        }
-
-        // Fallback deterministic machine-scoped key if filesystem is read-only.
-        let mut h = Sha256::new();
-        h.update(b"OfficeCommun.BrexSearch.FallbackVault.v1");
-        if let Ok(mid) = fs::read_to_string("/etc/machine-id") {
-            h.update(mid.trim().as_bytes());
-        }
-        h.update(std::env::var("USER").unwrap_or_default().as_bytes());
-        Ok(h.finalize().into())
+            .open(&key_path)?;
+        file.write_all(&key)?;
+        Ok(key)
     }
 }
 
 #[cfg(not(windows))]
 mod unix_impl {
     use anyhow::anyhow;
-    use super::unix_vault::{decrypt_with_key, encrypt_with_key, load_or_create_master_key, random_bytes};
+    use brex_core::crypto::{open_local_aead, seal_local_aead};
+    use super::unix_vault::{decrypt_with_key, load_or_create_master_key};
 
     pub fn protect_bytes(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
         let key = load_or_create_master_key()?;
-        let nonce = random_bytes::<16>();
-        Ok(encrypt_with_key(plain, &key, &nonce))
+        seal_local_aead(&key, plain)
     }
 
     pub fn unprotect_bytes(cipher: &[u8]) -> anyhow::Result<Vec<u8>> {
         let key = load_or_create_master_key()?;
-        decrypt_with_key(cipher, &key)
+        if cipher.starts_with(b"BRX2") {
+            open_local_aead(&key, cipher)
+        } else {
+            decrypt_with_key(cipher, &key)
+        }
     }
 
     pub fn unprotect_raw(_cipher: &[u8]) -> anyhow::Result<Vec<u8>> {

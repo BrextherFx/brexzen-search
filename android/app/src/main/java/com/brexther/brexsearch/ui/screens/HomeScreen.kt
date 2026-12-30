@@ -1,21 +1,12 @@
 package com.brexther.brexsearch.ui.screens
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,40 +15,41 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.brexther.brexsearch.core.CloudSyncStatus
 import com.brexther.brexsearch.core.OkLabColor
 import com.brexther.brexsearch.core.UpdateState
 import com.brexther.brexsearch.core.UrlClassifier
@@ -67,9 +59,17 @@ import com.brexther.brexsearch.model.HomeTheme
 import com.brexther.brexsearch.model.ManagementSection
 import com.brexther.brexsearch.model.MemberIdentity
 import com.brexther.brexsearch.model.ShieldLevel
-import com.brexther.brexsearch.ui.components.OrbitalWallpaper
+import com.brexther.brexsearch.ui.theme.BrexPalette
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class StartFavorite(val title: String, val url: String)
+
+private val FALLBACK_FAVORITES = listOf(
+    StartFavorite("GitHub", "https://github.com"),
+    StartFavorite("Wikipedia", "https://en.wikipedia.org"),
+    StartFavorite("DuckDuckGo", "https://duckduckgo.com"),
+    StartFavorite("Hacker News", "https://news.ycombinator.com"),
+)
+
 @Composable
 fun HomeScreen(
     homeTheme: HomeTheme,
@@ -89,363 +89,514 @@ fun HomeScreen(
     onOpenIdCard: () -> Unit,
     onOpenAi: () -> Unit,
     onToggleSplit: () -> Unit,
-    onOpenDocumentPicker: () -> Unit = {},
+    onOpenDocumentPicker: () -> Unit,
     onOpenManage: (ManagementSection) -> Unit,
     onOpenSetupGuide: () -> Unit,
     onOpenUpdateSheet: () -> Unit,
     onDismissUpdate: () -> Unit,
-    modifier: Modifier = Modifier,
+    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
 ) {
-    val cardBg = if (isDarkUi) Color(0xE0111114) else Color(0xF0FFFFFF)
-    val cardBorder = if (isDarkUi) Color(0xFF27272A) else Color(0xFFE4E4E7)
-    val inkPrimary = if (isDarkUi) Color(0xFFFAFAFA) else Color(0xFF09090B)
-    val inkMuted = if (isDarkUi) Color(0xFFA1A1AA) else Color(0xFF52525B)
-    val spaceAccent = Color(OkLabColor.parseArgb(activeSpace.accentHex))
-    val lightPaper = homeTheme.isLightPaper
+    // Pass 2: Strict Graphite Neutral Ramp + Cobalt accent
+    val bgColor = if (isDarkUi) BrexPalette.DarkBg else BrexPalette.LightBg
+    val cardColor = if (isDarkUi) BrexPalette.DarkCard else BrexPalette.LightCard
+    val raisedColor = if (isDarkUi) BrexPalette.DarkRaised else BrexPalette.LightRaised
+    val hairlineColor = if (isDarkUi) BrexPalette.DarkHairline else BrexPalette.LightHairline
+    val primaryInk = if (isDarkUi) BrexPalette.DarkTextPrimary else BrexPalette.LightTextPrimary
+    val secondaryInk = if (isDarkUi) BrexPalette.DarkTextSecondary else BrexPalette.LightTextSecondary
+    val mutedInk = if (isDarkUi) BrexPalette.DarkTextMuted else BrexPalette.LightTextMuted
+    val accent = if (isDarkUi) BrexPalette.AccentDark else BrexPalette.AccentLight
+    val greenDot = if (isDarkUi) BrexPalette.SemanticGreenDark else BrexPalette.SemanticGreenLight
+    val spaceDot = Color(OkLabColor.parseArgb(activeSpace.accentHex))
 
-    val beamAnim = rememberInfiniteTransition(label = "aceternity_beam")
-    val beamShift by beamAnim.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Reverse),
-        label = "beamShift",
-    )
+    val customFavs = bookmarks
+        .filter { it.isFavorite || it.folder.equals("Favorites", ignoreCase = true) }
+        .take(8)
+        .map { StartFavorite(it.title.ifBlank { UrlClassifier.extractHost(it.url) }, it.url) }
+    val favorites = customFavs.ifEmpty { FALLBACK_FAVORITES }
 
-    val favorites = bookmarks.filter { it.isFavorite || it.folder.equals("Favorites", ignoreCase = true) }.take(12)
-    val readLater = bookmarks.filter { it.folder.equals("Read Later", ignoreCase = true) }.take(4)
+    val showUpdateRow = when (updateState) {
+        is UpdateState.Available -> updateState.info.versionName != dismissedUpdateVersion
+        is UpdateState.ReadyToInstall -> true
+        else -> false
+    }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        OrbitalWallpaper(theme = homeTheme, modifier = Modifier.fillMaxSize())
+    val profileDisplayName = (identity.firstName.trim().ifBlank { null }
+        ?: cloudSyncStatus.email.substringBefore('@').ifBlank { null }
+        ?: "Profile")
+    val profileInitial = profileDisplayName.first().uppercaseChar().toString()
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWide = maxWidth >= 600.dp
-            val favCols = if (isWide) 6 else 4
-            val horizontalPad = if (isWide) 28.dp else 18.dp
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = horizontalPad, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+    CompositionLocalProvider(LocalContentColor provides primaryInk) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgColor),
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 640.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-            // Clean Header Bar: Space Pill | Shield Counter | Member ID Pass
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    color = cardBg,
-                    contentColor = inkPrimary,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.clickable(onClick = onOpenSpacesStudio),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(Modifier.size(9.dp).clip(CircleShape).background(spaceAccent))
-                        Text(activeSpace.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = inkPrimary)
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = cardBg,
-                        contentColor = inkPrimary,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.clickable(onClick = onOpenShieldInspector),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Shield,
-                                null,
-                                tint = if (shieldLevel == ShieldLevel.OFF) Color(0xFF94A3B8) else Color(0xFF22C55E),
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = "$totalBlockedLifetime",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = inkPrimary,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        color = cardBg,
-                        contentColor = inkPrimary,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.clickable(onClick = onOpenIdCard),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Rounded.Badge, null, tint = spaceAccent, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = identity.firstName.ifBlank { "Member ID" },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = inkPrimary,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            val updateBannerInfo = when (updateState) {
-                is UpdateState.Available ->
-                    updateState.info.takeIf { it.versionName != dismissedUpdateVersion }?.let {
-                        "Update Available · v${it.versionName}" to "Tap to download & install"
-                    }
-                is UpdateState.Downloading ->
-                    "Downloading v${updateState.info.versionName}" to "${(updateState.progress * 100).toInt()}% complete"
-                is UpdateState.ReadyToInstall ->
-                    "v${updateState.info.versionName} Ready to Install" to "Tap to install APK"
-                else -> null
-            }
-
-            if (updateBannerInfo != null) {
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = spaceAccent.copy(alpha = if (isDarkUi) 0.22f else 0.14f),
-                    contentColor = inkPrimary,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, spaceAccent.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenUpdateSheet),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.SystemUpdate, null, tint = spaceAccent, modifier = Modifier.size(18.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(updateBannerInfo.first, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = inkPrimary)
-                            Text(updateBannerInfo.second, fontSize = 11.sp, color = inkMuted)
-                        }
-                        if (updateState is UpdateState.Available) {
-                            IconButton(onClick = onDismissUpdate, modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss update banner", tint = inkMuted, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(26.dp))
-
-            // Brexzen Search Frosted Glass Brand Emblem
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(
-                    id = com.brexther.brexsearch.R.drawable.brexzen_glass_logo,
-                ),
-                contentDescription = "Brexzen Search",
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                modifier = Modifier.size(64.dp),
-            )
-
-            Spacer(Modifier.height(18.dp))
-
-            // Aceternity Moving-Border + shadcn Zinc Omnibox Composer Pill
-            val beamBrush = Brush.horizontalGradient(
-                colors = listOf(
-                    cardBorder,
-                    spaceAccent.copy(alpha = 0.78f),
-                    Color(0xFFF472B6).copy(alpha = 0.55f * (0.5f + beamShift * 0.5f)),
-                    cardBorder,
-                ),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .border(1.3.dp, beamBrush, RoundedCornerShape(18.dp))
-                    .background(cardBg)
-                    .clickable(onClick = onOpenOmnibox),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Rounded.Search, null, tint = spaceAccent, modifier = Modifier.size(19.dp))
-                    Text(
-                        text = "Search web, type URL or /command…",
-                        fontSize = 14.sp,
-                        color = inkMuted,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        color = if (isDarkUi) Color(0xFF18181B) else Color(0xFFF4F4F5),
-                        contentColor = spaceAccent,
-                        border = BorderStroke(1.dp, spaceAccent.copy(alpha = 0.45f)),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.clickable(onClick = onOpenAi),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = spaceAccent, modifier = Modifier.size(13.dp))
-                            Text("AI", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = spaceAccent)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Responsive Favorites Dock (4 cols on phone, 6 cols on tablet/landscape)
-            if (favorites.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    favorites.chunked(favCols).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            row.forEach { bm ->
-                                val host = UrlClassifier.extractHost(bm.url).ifBlank { bm.title }
-                                Surface(
-                                    color = cardBg,
-                                    contentColor = inkPrimary,
-                                    shape = RoundedCornerShape(16.dp),
-                                    border = BorderStroke(1.dp, cardBorder),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { onNavigate(bm.url) },
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(spaceAccent.copy(alpha = 0.18f)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = bm.title.take(1).uppercase(),
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = spaceAccent,
-                                            )
-                                        }
-                                        Text(
-                                            text = bm.title.ifBlank { host },
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = inkPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                            repeat(favCols - row.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Quick Management & Software Tools Strip
-            Surface(
-                color = cardBg,
-                contentColor = inkPrimary,
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Pass 6: Quiet Top Chrome — Space selector on left, Sync/Profile pill on right
+                item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Software & Browser Control", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = inkPrimary)
-                        val savedMb = "%.1f MB".format(estimatedBytesSaved / (1024.0 * 1024.0))
-                        Text("$savedMb saved", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF22C55E))
-                    }
+                        Surface(
+                            color = cardColor,
+                            contentColor = primaryInk,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, hairlineColor),
+                            modifier = Modifier.clickable(onClick = onOpenSpacesStudio),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(spaceDot),
+                                )
+                                Text(
+                                    text = activeSpace.name,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Icon(
+                                    Icons.Rounded.Palette,
+                                    contentDescription = "Theme",
+                                    tint = mutedInk,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HomeActionChip(Icons.Rounded.Shield, "Ad Blocker", cardBorder, inkPrimary) {
-                            onOpenManage(ManagementSection.SHIELD)
+                        Surface(
+                            color = cardColor,
+                            contentColor = primaryInk,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, hairlineColor),
+                            modifier = Modifier.clickable {
+                                if (identity.isMinted) onOpenIdCard() else onOpenManage(ManagementSection.CLOUD_SYNC)
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 5.dp, end = 11.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(accent),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = profileInitial,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
+                                }
+                                Text(
+                                    text = profileDisplayName,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                cloudSyncStatus.unlocked -> greenDot
+                                                cloudSyncStatus.signedIn -> accent
+                                                else -> mutedInk.copy(alpha = 0.5f)
+                                            },
+                                        ),
+                                )
+                            }
                         }
-                        HomeActionChip(Icons.Rounded.ViewColumn, "Split View", cardBorder, inkPrimary, onToggleSplit)
-                        HomeActionChip(Icons.Rounded.Description, "Open Doc", cardBorder, inkPrimary, onOpenDocumentPicker)
-                        HomeActionChip(Icons.Rounded.Palette, "Space Dial", cardBorder, inkPrimary, onOpenSpacesStudio)
-                        HomeActionChip(Icons.Rounded.Settings, "Manage Hub", cardBorder, inkPrimary) {
-                            onOpenManage(ManagementSection.WORKSPACES)
-                        }
-                        HomeActionChip(Icons.Rounded.BookmarkBorder, "Bookmarks", cardBorder, inkPrimary) {
-                            onOpenManage(ManagementSection.BOOKMARKS)
-                        }
-                        HomeActionChip(Icons.Rounded.Badge, "Setup & ID", cardBorder, inkPrimary, onOpenSetupGuide)
                     }
                 }
-            }
 
-            if (readLater.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = cardBg,
-                    contentColor = inkPrimary,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Read Later Queue", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = inkPrimary)
-                        readLater.forEach { item ->
+                // Quiet Release Update Banner (when present)
+                if (showUpdateRow) {
+                    item {
+                        Surface(
+                            color = cardColor,
+                            contentColor = primaryInk,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, hairlineColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenUpdateSheet),
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onNavigate(item.url) }
-                                    .padding(vertical = 6.dp, horizontal = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(UrlClassifier.extractHost(item.url), fontSize = 11.sp, color = inkMuted, maxLines = 1)
+                                    val lbl = if (updateState is UpdateState.ReadyToInstall) {
+                                        "Update ready · v${updateState.info.versionName}"
+                                    } else {
+                                        val av = updateState as UpdateState.Available
+                                        "Brexzen v${av.info.versionName} available"
+                                    }
+                                    Text(lbl, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text("Tap to review & install", fontSize = 12.sp, color = secondaryInk)
+                                }
+                                Text(
+                                    text = "Later",
+                                    fontSize = 12.sp,
+                                    color = mutedInk,
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp)
+                                        .clickable(onClick = onDismissUpdate),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // One Clear Center Wordmark + Focal Element: Search Pill (Clean iOS Browser Kit style)
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 18.dp, bottom = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Brexzen Search",
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-0.5).sp,
+                                color = primaryInk,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent),
+                            )
+                        }
+
+                        // Focal Element: Clean Search Pill
+                        Surface(
+                            color = cardColor,
+                            contentColor = primaryInk,
+                            shape = RoundedCornerShape(26.dp),
+                            border = BorderStroke(1.dp, hairlineColor),
+                            shadowElevation = if (isDarkUi) 0.dp else 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clickable(onClick = onOpenOmnibox),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = "Search",
+                                    tint = mutedInk,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Search or type URL",
+                                    fontSize = 15.sp,
+                                    color = secondaryInk,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Surface(
+                                    color = raisedColor,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.clickable(onClick = onOpenShieldInspector),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Shield,
+                                        contentDescription = "Shield",
+                                        tint = if (shieldLevel == ShieldLevel.OFF) mutedInk else greenDot,
+                                        modifier = Modifier.padding(6.dp).size(16.dp),
+                                    )
+                                }
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = "AI Assistant",
+                                    tint = mutedInk,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable(onClick = onOpenAi),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Favorites 4-Column Row (matching clean iOS Browser Kit reference)
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Favorites",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = secondaryInk,
+                        )
+                        favorites.chunked(4).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                rowItems.forEach { fav ->
+                                    val letter = fav.title.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onNavigate(fav.url) }
+                                            .padding(vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Surface(
+                                            color = cardColor,
+                                            contentColor = primaryInk,
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(1.dp, hairlineColor),
+                                            modifier = Modifier.size(48.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = letter,
+                                                    fontSize = 17.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = primaryInk,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = fav.title,
+                                            fontSize = 11.5.sp,
+                                            color = secondaryInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                repeat(4 - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(68.dp))
+                // 2x2 Clean Shortcut Cards (matching Figma / iOS Kit Shortcuts Grid)
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Shortcuts",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = secondaryInk,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            HomeShortcutCard(
+                                label = "Cloud Profile",
+                                meta = if (cloudSyncStatus.unlocked) "Synced" else "Sign in",
+                                icon = Icons.Rounded.CloudDone,
+                                cardColor = cardColor,
+                                hairline = hairlineColor,
+                                primaryInk = primaryInk,
+                                secondaryInk = if (cloudSyncStatus.unlocked) greenDot else mutedInk,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (!cloudSyncStatus.signedIn && !identity.isMinted) {
+                                        onOpenSetupGuide()
+                                    } else {
+                                        onOpenManage(ManagementSection.CLOUD_SYNC)
+                                    }
+                                },
+                            )
+                            HomeShortcutCard(
+                                label = "Passwords",
+                                meta = "AES-256",
+                                icon = Icons.Rounded.Key,
+                                cardColor = cardColor,
+                                hairline = hairlineColor,
+                                primaryInk = primaryInk,
+                                secondaryInk = mutedInk,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onOpenManage(ManagementSection.PASSWORDS) },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            HomeShortcutCard(
+                                label = "Bookmarks",
+                                meta = "${bookmarks.size} saved",
+                                icon = Icons.Rounded.Bookmarks,
+                                cardColor = cardColor,
+                                hairline = hairlineColor,
+                                primaryInk = primaryInk,
+                                secondaryInk = mutedInk,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onOpenManage(ManagementSection.BOOKMARKS) },
+                            )
+                            HomeShortcutCard(
+                                label = "History",
+                                meta = "Recent",
+                                icon = Icons.Rounded.History,
+                                cardColor = cardColor,
+                                hairline = hairlineColor,
+                                primaryInk = primaryInk,
+                                secondaryInk = mutedInk,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onOpenManage(ManagementSection.HISTORY) },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            HomeShortcutCard(
+                                label = "Documents",
+                                meta = "PDF · XLSX",
+                                icon = Icons.Rounded.Description,
+                                cardColor = cardColor,
+                                hairline = hairlineColor,
+                                primaryInk = primaryInk,
+                                secondaryInk = mutedInk,
+                                modifier = Modifier.weight(1f),
+                                onClick = onOpenDocumentPicker,
+                            )
+                            HomeShortcutCard(
+                                label = "Split View",
+                                meta = "Two panes",
+                                icon = Icons.Rounded.ViewColumn,
+                                cardColor = cardColor,
+                                hairline = hairlineColor,
+                                primaryInk = primaryInk,
+                                secondaryInk = mutedInk,
+                                modifier = Modifier.weight(1f),
+                                onClick = onToggleSplit,
+                            )
+                        }
+                    }
+                }
+
+                // Setup Card / Cloud Onboarding Prompt if not yet completed
+                if (!identity.isMinted || !cloudSyncStatus.signedIn) {
+                    item {
+                        Surface(
+                            color = cardColor,
+                            contentColor = primaryInk,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, hairlineColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenSetupGuide),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (!cloudSyncStatus.signedIn) {
+                                            "Sign in once for live sync"
+                                        } else {
+                                            "Complete profile setup"
+                                        },
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = "Keep history, open tabs, passwords & Member ID synced with Windows & Linux",
+                                        fontSize = 12.sp,
+                                        color = secondaryInk,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = "Open setup",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quiet footer strip (Downloads, Settings, Shield tally in tabular monospace)
+                item {
+                    Surface(
+                        color = cardColor,
+                        contentColor = secondaryInk,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, hairlineColor),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val savedMb = "%.1f MB".format(estimatedBytesSaved / (1024.0 * 1024.0))
+                            Text(
+                                text = "$totalBlockedLifetime blocked · $savedMb saved",
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = mutedInk,
+                                modifier = Modifier.clickable(onClick = onOpenShieldInspector),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Icon(
+                                    Icons.Rounded.Download,
+                                    contentDescription = "Downloads",
+                                    tint = secondaryInk,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { onOpenManage(ManagementSection.DOWNLOADS) },
+                                )
+                                Icon(
+                                    Icons.Rounded.Settings,
+                                    contentDescription = "Settings",
+                                    tint = secondaryInk,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { onOpenManage(ManagementSection.SETTINGS_AI) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -453,27 +604,34 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeActionChip(
-    icon: ImageVector,
+private fun HomeShortcutCard(
     label: String,
-    border: Color,
-    ink: Color,
+    meta: String,
+    icon: ImageVector,
+    cardColor: Color,
+    hairline: Color,
+    primaryInk: Color,
+    secondaryInk: Color,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        contentColor = ink,
-        border = BorderStroke(0.9.dp, border),
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.clickable(onClick = onClick),
+        color = cardColor,
+        contentColor = primaryInk,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, hairline),
+        modifier = modifier.clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-            Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
+            Icon(icon, contentDescription = null, tint = secondaryInk, modifier = Modifier.size(18.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, fontSize = 11.5.sp, color = secondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

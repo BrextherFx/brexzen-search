@@ -429,3 +429,62 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
         false
     }
 }
+
+/// Clears the native OS clipboard ONLY if its current UTF-8 text matches `expected`.
+/// Prevents overwriting unrelated content the user copied after copying a password.
+pub fn clear_clipboard_if_matches(expected: &str) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HGLOBAL;
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
+        };
+        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+
+        const CF_UNICODETEXT_FMT: u32 = 13;
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let mut cleared = false;
+            if let Ok(handle) = GetClipboardData(CF_UNICODETEXT_FMT) {
+                let hglob = HGLOBAL(handle.0);
+                let ptr = GlobalLock(hglob) as *const u16;
+                if !ptr.is_null() {
+                    let mut len = 0usize;
+                    while *ptr.add(len) != 0 && len < 65536 {
+                        len += 1;
+                    }
+                    let slice = std::slice::from_raw_parts(ptr, len);
+                    if let Ok(cur) = String::from_utf16(slice) {
+                        if cur == expected {
+                            cleared = EmptyClipboard().is_ok();
+                        }
+                    }
+                    let _ = GlobalUnlock(hglob);
+                }
+            }
+            let _ = CloseClipboard();
+            cleared
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use std::process::{Command, Stdio};
+        for (read_cmd, read_args) in [
+            ("wl-paste", &["--no-newline"][..]),
+            ("xclip", &["-selection", "clipboard", "-o"][..]),
+            ("xsel", &["--clipboard", "--output"][..]),
+        ] {
+            if let Ok(out) = Command::new(read_cmd).args(read_args).output() {
+                if out.status.success() && String::from_utf8_lossy(&out.stdout) == expected {
+                    return copy_text_to_clipboard("");
+                }
+            }
+        }
+        false
+    }
+}

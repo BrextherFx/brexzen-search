@@ -166,5 +166,23 @@
     }
   }, true);
 
-  setInterval(applyClickGate, 900);
+  let gateTimer = null;
+  const syncGateTimer = () => {
+    if (window.__searchVideoKeys.waitForClick) {
+      applyClickGate();
+      if (!gateTimer) gateTimer = setInterval(applyClickGate, 1200);
+    } else if (gateTimer) {
+      clearInterval(gateTimer);
+      gateTimer = null;
+    }
+  };
+  let _waitVal = false;
+  Object.defineProperty(window.__searchVideoKeys, 'waitForClick', {
+    get: () => _waitVal,
+    set: (v) => {
+      _waitVal = Boolean(v);
+      syncGateTimer();
+    },
+    configurable: true,
+  });
 })();

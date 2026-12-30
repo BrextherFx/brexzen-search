@@ -734,10 +734,16 @@ impl PasswordCsvCodec {
     }
 
     fn escape(s: &str) -> String {
-        if !s.contains([',', '"', '\r', '\n']) {
-            return s.to_string();
+        // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR) before RFC-4180 quoting.
+        let safe = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+            format!("'{s}")
+        } else {
+            s.to_string()
+        };
+        if !safe.contains([',', '"', '\r', '\n']) {
+            return safe;
         }
-        format!("\"{}\"", s.replace('"', "\"\""))
+        format!("\"{}\"", safe.replace('"', "\"\""))
     }
 
     fn parse_rows(input: &str) -> Vec<Vec<String>> {

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -119,6 +122,7 @@ import com.brexther.brexsearch.model.BookmarkItem
 import com.brexther.brexsearch.model.BrowserSpace
 import com.brexther.brexsearch.model.BrowserTab
 import com.brexther.brexsearch.model.ShieldLevel
+import com.brexther.brexsearch.model.TabViewMode
 import com.brexther.brexsearch.viewmodel.ReaderDocument
 
 @Composable
@@ -278,9 +282,13 @@ fun TabsSwitcherSheet(
     onSleepIdleTabs: () -> Unit,
     onReopenClosed: () -> Unit,
     onOpenColorStudio: () -> Unit,
+    tabViewMode: TabViewMode = TabViewMode.CARD,
+    onChangeTabViewMode: (TabViewMode) -> Unit = {},
+    onManageSpaces: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accentColor = Color(OkLabColor.parseArgb(activeSpace.accentHex))
+    var query by remember { mutableStateOf("") }
     val pinnedTabs = tabs.filter { it.isPinned }
     val favBookmarks = bookmarks.filter {
         (it.isFavorite || it.folder.equals("Favorites", ignoreCase = true)) &&
@@ -306,31 +314,62 @@ fun TabsSwitcherSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text("Spaces & Tabs (${tabs.size})", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                    Text("Swipe any tab left to close · Drag bottom bar to walk tabs", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${tabs.size} Tabs · ${activeSpace.name}", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                    Text("Search, switch views, or swipe tabs left to close", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        onChangeTabViewMode(if (tabViewMode == TabViewMode.CARD) TabViewMode.LIST else TabViewMode.CARD)
+                    }) {
+                        Icon(
+                            if (tabViewMode == TabViewMode.CARD) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                            contentDescription = "Switch View",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     if (canReopenClosed) {
                         IconButton(onClick = onReopenClosed) {
-                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Reopen closed tab")
+                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Reopen closed tab", modifier = Modifier.size(18.dp))
                         }
                     }
                     IconButton(onClick = onSleepIdleTabs) {
-                        Icon(Icons.Rounded.Bedtime, contentDescription = "Sleep idle tabs")
+                        Icon(Icons.Rounded.Bedtime, contentDescription = "Sleep idle tabs", modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = onOpenColorStudio) {
-                        Icon(Icons.Rounded.Palette, contentDescription = "Space Color Studio", tint = accentColor)
+                    IconButton(onClick = onManageSpaces) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "Manage spaces", modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search tabs") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(17.dp)) },
+                trailingIcon = if (query.isNotBlank()) {
+                    { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp)) } }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(spaces, key = { it.id }) { sp ->
                     val selected = sp.id == activeSpace.id
+                    val dot = Color(OkLabColor.parseArgb(sp.accentHex))
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectSpace(sp.id) },
-                        label = { Text("${sp.emoji} ${sp.name}") },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dot),
+                            )
+                        },
+                        label = { Text(sp.name, fontSize = 12.sp) },
                     )
                 }
             }
@@ -390,105 +429,204 @@ fun TabsSwitcherSheet(
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(tabs, key = { it.id }) { tab ->
-                    key(tab.id) {
-                        val isCurrent = tab.id == activeTabId
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { v ->
-                                if (v == SwipeToDismissBoxValue.EndToStart) {
-                                    onCloseTab(tab.id)
-                                    true
-                                } else false
-                            },
-                        )
+            val filteredTabs = tabs.filter { t ->
+                query.isBlank() ||
+                    t.title.contains(query.trim(), ignoreCase = true) ||
+                    t.url.contains(query.trim(), ignoreCase = true)
+            }
 
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            enableDismissFromStartToEnd = false,
-                            enableDismissFromEndToStart = true,
-                            backgroundContent = {
-                                Box(
+            if (tabViewMode == TabViewMode.CARD) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(filteredTabs.chunked(2), key = { row -> row.joinToString(",") { it.id } }) { pair ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { tab ->
+                                val isCurrent = tab.id == activeTabId
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFFDC2626).copy(alpha = 0.85f))
-                                        .padding(horizontal = 18.dp),
-                                    contentAlignment = Alignment.CenterEnd,
+                                        .weight(1f)
+                                        .height(126.dp)
+                                        .clickable { onSelectTab(tab.id) },
                                 ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Close tab", tint = Color.White)
-                                }
-                            },
-                        ) {
-                            Surface(
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                border = BorderStroke(
-                                    1.2.dp,
-                                    if (isCurrent) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                ),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth().clickable { onSelectTab(tab.id) },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(accentColor.copy(alpha = 0.22f)),
-                                        contentAlignment = Alignment.Center,
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Text(
-                                            text = if (tab.isHome) "B" else tab.title.take(1).uppercase(),
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Text(tab.title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (tab.isSleeping) {
-                                                Text("💤", fontSize = 11.sp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (tab.isHome) "B" else tab.title.take(1).uppercase(),
+                                                    fontSize = 11.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    text = tab.title.ifBlank { "New Tab" },
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
-                                            if (tab.isPrivate) {
-                                                Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(12.dp))
-                                            }
-                                            if (tab.isSplitActive) {
-                                                Icon(Icons.Rounded.ViewColumn, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                                            IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(22.dp)) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(14.dp))
                                             }
                                         }
-                                        Text(
-                                            text = if (tab.isHome) "Orbital Home" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 6.dp),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.fillMaxSize().padding(8.dp),
+                                                verticalArrangement = Arrangement.Center,
+                                            ) {
+                                                Text(
+                                                    text = if (tab.isHome) "Start Page" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
+                                                    fontSize = 11.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                if (tab.isPrivate) Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(12.dp))
+                                                if (tab.isSleeping) Icon(Icons.Rounded.Bedtime, null, modifier = Modifier.size(12.dp))
+                                                if (tab.isSplitActive) Icon(Icons.Rounded.ViewColumn, null, modifier = Modifier.size(12.dp))
+                                            }
+                                            Icon(
+                                                Icons.Rounded.PushPin,
+                                                contentDescription = "Pin",
+                                                tint = if (tab.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp).clickable { onPinTab(tab.id) },
+                                            )
+                                        }
                                     }
-                                    IconButton(onClick = { onMuteTab(tab.id) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(
-                                            if (tab.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                            null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(filteredTabs, key = { it.id }) { tab ->
+                        key(tab.id) {
+                            val isCurrent = tab.id == activeTabId
+                            val dismissState = rememberSwipeToDismissBoxState(
+                                confirmValueChange = { v ->
+                                    if (v == SwipeToDismissBoxValue.EndToStart) {
+                                        onCloseTab(tab.id)
+                                        true
+                                    } else false
+                                },
+                            )
+
+                            SwipeToDismissBox(
+                                state = dismissState,
+                                enableDismissFromStartToEnd = false,
+                                enableDismissFromEndToStart = true,
+                                backgroundContent = {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFFE5484D).copy(alpha = 0.85f))
+                                            .padding(horizontal = 18.dp),
+                                        contentAlignment = Alignment.CenterEnd,
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Close tab", tint = Color.White)
                                     }
-                                    IconButton(onClick = { onPinTab(tab.id) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(
-                                            Icons.Rounded.PushPin,
-                                            null,
-                                            tint = if (tab.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                    IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp))
+                                },
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable { onSelectTab(tab.id) },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MaterialTheme.colorScheme.surface),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = if (tab.isHome) "B" else tab.title.take(1).uppercase(),
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Text(tab.title, fontWeight = FontWeight.Medium, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (tab.isSleeping) Icon(Icons.Rounded.Bedtime, null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                if (tab.isPrivate) Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(12.dp))
+                                                if (tab.isSplitActive) Icon(Icons.Rounded.ViewColumn, null, modifier = Modifier.size(13.dp))
+                                            }
+                                            Text(
+                                                text = if (tab.isHome) "Start Page" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        IconButton(onClick = { onMuteTab(tab.id) }, modifier = Modifier.size(30.dp)) {
+                                            Icon(
+                                                if (tab.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        IconButton(onClick = { onPinTab(tab.id) }, modifier = Modifier.size(30.dp)) {
+                                            Icon(
+                                                Icons.Rounded.PushPin,
+                                                null,
+                                                tint = if (tab.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
@@ -497,16 +635,24 @@ fun TabsSwitcherSheet(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            // Bottom action pill bar matching reference (Private | + New Tab | Done)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                OutlinedButton(onClick = { onNewTab(true) }) {
+                    Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Private")
+                }
                 Button(onClick = { onNewTab(false) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text("New Tab")
                 }
-                OutlinedButton(onClick = { onNewTab(true) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Private Tab")
+                TextButton(onClick = onDismiss) {
+                    Text("Done", fontWeight = FontWeight.Medium)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -562,15 +708,15 @@ fun PillQuickActionsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (tab.isHome) "Brexzen Search Actions" else tab.title.ifBlank { UrlClassifier.extractHost(tab.url) },
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 16.sp,
+                        text = if (tab.isHome) "Menu" else tab.title.ifBlank { UrlClassifier.extractHost(tab.url) },
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (tab.isHome) "Swipe bottom bar left/right to walk tabs · up for Tab Sheet" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
-                        fontSize = 11.sp,
+                        text = if (tab.isHome) "Brexzen Search" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
+                        fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -612,46 +758,54 @@ fun PillQuickActionsSheet(
                 Triple(Icons.Rounded.Shield, "Shield") { onDismiss(); onShieldClick() },
                 Triple(Icons.Rounded.ViewColumn, if (tab.isSplitActive) "Exit Split" else "Split View") { onDismiss(); onSplitToggle() },
                 Triple(Icons.Rounded.PushPin, if (tab.isPinned) "Unpin" else "Pin Tab") { onDismiss(); onPinTab() },
-                Triple(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (isBookmarked) "Bookmarked" else "Bookmark") { onDismiss(); onBookmarkToggle() },
+                Triple(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (isBookmarked) "Saved" else "Bookmark") { onDismiss(); onBookmarkToggle() },
                 Triple(Icons.AutoMirrored.Rounded.MenuBook, "Reader") { onDismiss(); onReaderMode() },
-                Triple(Icons.Rounded.Description, "Open Doc") { onDismiss(); onOpenDocument() },
+                Triple(Icons.Rounded.Description, "Documents") { onDismiss(); onOpenDocument() },
                 Triple(Icons.Rounded.Search, "Find") { onDismiss(); onFindInPage() },
                 Triple(Icons.Rounded.DesktopWindows, if (tab.desktopMode) "Mobile" else "Desktop") { onDismiss(); onDesktopToggle() },
-                Triple(Icons.Rounded.Palette, "Space Dial") { onDismiss(); onColorStudio() },
+                Triple(Icons.Rounded.Palette, "Theme") { onDismiss(); onColorStudio() },
                 Triple(Icons.Rounded.Badge, "Member ID") { onDismiss(); onMemberId() },
-                Triple(Icons.Rounded.SystemUpdate, "Updates") { onDismiss(); onUpdateCheck() },
-                Triple(Icons.Rounded.Tune, "Manager") { onDismiss(); onManageClick() },
+                Triple(Icons.Rounded.Tune, "Settings") { onDismiss(); onManageClick() },
             )
 
+            // Clean unbordered 4-column Action Grid matching Samsung/iOS browser kit reference
             itemsList.chunked(4).forEach { row ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { (icon, label, action) ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f).clickable(onClick = action),
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = action)
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(44.dp),
                             ) {
-                                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                                Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(19.dp))
+                                }
                             }
+                            Text(label, fontSize = 11.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = { onDismiss(); onReadLater() }, modifier = Modifier.weight(1f), enabled = !tab.isHome) {
-                    Text("Save Read Later", fontSize = 12.sp)
+                    Text("Read Later", fontSize = 12.sp)
                 }
                 OutlinedButton(onClick = { onDismiss(); onDuskToggle() }, modifier = Modifier.weight(1f)) {
-                    Text("Toggle Dusk Dark", fontSize = 12.sp)
+                    Text("Dark Pages", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { onDismiss(); onUpdateCheck() }, modifier = Modifier.weight(1f)) {
+                    Text("Updates", fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -818,30 +972,95 @@ fun ShieldInspectorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Rounded.Shield, null, tint = Color(0xFF22C55E), modifier = Modifier.size(26.dp))
+                    Icon(Icons.Rounded.Shield, null, tint = Color(0xFF4CC38A), modifier = Modifier.size(20.dp))
                     Column {
-                        Text("Brexzen Search Shield", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                        Text("Brexzen Shield", fontWeight = FontWeight.Medium, fontSize = 16.sp)
                         Text(
-                            if (activeHost.isBlank()) "Active on all tabs" else "Protecting $activeHost",
+                            if (activeHost.isBlank()) "Active across all tabs" else activeHost,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                TextButton(onClick = onOpenFullShieldManager) { Text("Rules & Custom") }
+                TextButton(onClick = onOpenFullShieldManager) { Text("Rules") }
+            }
+
+            // Compact reference card matching '27 Ads blocked on this site' + toggle
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Surface(
+                        color = if (!isWhitelisted && settings.shieldLevel != ShieldLevel.OFF) Color(0x224CC38A) else MaterialTheme.colorScheme.surface,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clickable {
+                                if (activeHost.isNotEmpty()) {
+                                    onToggleWhitelistHost(activeHost)
+                                } else {
+                                    onChangeLevel(if (settings.shieldLevel == ShieldLevel.OFF) ShieldLevel.STANDARD else ShieldLevel.OFF)
+                                }
+                            },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Shield,
+                                contentDescription = "Toggle Shield",
+                                tint = if (!isWhitelisted && settings.shieldLevel != ShieldLevel.OFF) Color(0xFF4CC38A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = tabBlockedCount.toString(),
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                text = "Ads & trackers blocked on this site",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 3.dp),
+                            )
+                        }
+                        if (isWhitelisted || settings.shieldLevel == ShieldLevel.OFF) {
+                            Text(
+                                text = "Shield paused here — tap shield button to resume",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 StatPillCard("This Page", "$tabBlockedCount", Modifier.weight(1f))
-                StatPillCard("Lifetime Blocked", "${settings.totalBlockedLifetime}", Modifier.weight(1f))
+                StatPillCard("Lifetime", "${settings.totalBlockedLifetime}", Modifier.weight(1f))
                 val savedMb = "%.1f MB".format(settings.estimatedBytesSaved / (1024.0 * 1024.0))
-                StatPillCard("Data Saved", savedMb, Modifier.weight(1f))
+                StatPillCard("Saved", savedMb, Modifier.weight(1f))
             }
 
             if (activeHost.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -850,8 +1069,8 @@ fun ShieldInspectorSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Shield for $activeHost", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (isWhitelisted) "Site is trusted / paused" else "Blocking ads, trackers & telemetry", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Protect $activeHost", fontWeight = FontWeight.Medium, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (isWhitelisted) "Site paused" else "Blocking ads & telemetry", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = !isWhitelisted && settings.shieldLevel != ShieldLevel.OFF,
@@ -871,15 +1090,15 @@ fun ShieldInspectorSheet(
                 }
             }
 
-            Text("Recent Blocked Requests", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Recent Blocked Requests", fontWeight = FontWeight.Medium, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(
-                modifier = Modifier.height(190.dp),
+                modifier = Modifier.height(170.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (recentEvents.isEmpty()) {
                     item {
                         Text(
-                            "No blocked trackers logged yet in this session — open a news site or YouTube to inspect live ad interception.",
+                            "No blocked requests on this page yet.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -890,19 +1109,13 @@ fun ShieldInspectorSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(evt.host, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Surface(
-                                color = Color(0x28EF4444),
-                                contentColor = MaterialTheme.colorScheme.error,
-                                shape = RoundedCornerShape(999.dp),
-                            ) {
-                                Text(evt.category, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                            }
+                            Text(evt.category, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -916,12 +1129,13 @@ fun ShieldInspectorSheet(
 private fun StatPillCard(label: String, value: String, modifier: Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = MaterialTheme.colorScheme.primary)
-            Text(label, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(value, fontWeight = FontWeight.Medium, fontSize = 16.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface)
+            Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 }

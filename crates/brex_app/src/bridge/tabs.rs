@@ -300,6 +300,9 @@ impl AppState {
                 return;
             };
             let removed = g.snapshot.tabs.remove(pos);
+            if !removed.is_private {
+                self.vault.add_tombstone("tab", &removed.id.to_string());
+            }
             if g.media_tab_id == Some(tab_id) {
                 g.media_tab_id = None;
                 g.media_paused = false;
@@ -369,6 +372,10 @@ impl AppState {
             }
             g.recent_tab_history.retain(|id| *id != tab_id);
             g.pane_rects.remove(&tab_id);
+            g.devtools_tabs.remove(&tab_id);
+            if g.devtools_rect.map(|(id, _)| id) == Some(tab_id) {
+                g.devtools_rect = None;
+            }
             g.last_page_snapshots.remove(&tab_id);
 
             if g.active_tab_id == Some(tab_id) {
@@ -533,6 +540,10 @@ impl AppState {
 
             g.recent_tab_history.retain(|id| *id != tab_id);
             g.pane_rects.remove(&tab_id);
+            g.devtools_tabs.remove(&tab_id);
+            if g.devtools_rect.map(|(id, _)| id) == Some(tab_id) {
+                g.devtools_rect = None;
+            }
             g.last_page_snapshots.remove(&tab_id);
 
             let mut out_next = None;
@@ -786,6 +797,75 @@ impl AppState {
         }
     }
 
+    pub(crate) fn fallback_devtools_rect(stage_rect: RectSpec, devtools_width: f64) -> RectSpec {
+        let max_w = (stage_rect.width - 260).max(260);
+        let dw = (devtools_width.round() as i32).clamp(280, max_w.max(280));
+        RectSpec {
+            x: (stage_rect.x + stage_rect.width - dw).max(stage_rect.x),
+            y: stage_rect.y,
+            width: dw.min(stage_rect.width.max(280)),
+            height: stage_rect.height.max(220),
+        }
+    }
+
+    pub fn open_or_toggle_devtools(&self, tab_id: Uuid, open_console: bool, toggle_if_open: bool) {
+        let (is_live, docked, fallback_rect, was_docked_open) = {
+            let mut g = self.inner.write().unwrap();
+            let Some(tab) = g.snapshot.tabs.iter().find(|t| t.id == tab_id) else {
+                return;
+            };
+            let is_live = Self::is_live_web_url(&tab.url);
+            if !is_live {
+                return;
+            }
+            let docked = g.settings.devtools_docked;
+            let fallback_rect = Self::fallback_devtools_rect(g.stage_rect, g.settings.devtools_width);
+            let was_open = g.devtools_tabs.contains(&tab_id);
+            if cfg!(feature = "cef-engine") && docked {
+                if toggle_if_open && was_open {
+                    g.devtools_tabs.remove(&tab_id);
+                    if g.devtools_rect.map(|(id, _)| id) == Some(tab_id) {
+                        g.devtools_rect = None;
+                    }
+                } else {
+                    g.devtools_tabs.insert(tab_id);
+                }
+            }
+            (is_live, docked, fallback_rect, was_open)
+        };
+        if !is_live {
+            return;
+        }
+        if cfg!(feature = "cef-engine") && docked {
+            if toggle_if_open && was_docked_open {
+                self.emit(HostCommand::CloseDevTools { tab_id });
+            } else {
+                let measured = self
+                    .inner
+                    .read()
+                    .unwrap()
+                    .devtools_rect
+                    .and_then(|(id, r)| if id == tab_id { Some(r) } else { None })
+                    .unwrap_or(fallback_rect);
+                self.emit(HostCommand::OpenDevTools {
+                    tab_id,
+                    open_console,
+                    docked: true,
+                    dock_rect: Some(measured),
+                });
+            }
+            self.emit_layout_sync();
+            self.emit(HostCommand::SyncChromeUi);
+        } else {
+            self.emit(HostCommand::OpenDevTools {
+                tab_id,
+                open_console,
+                docked,
+                dock_rect: None,
+            });
+        }
+    }
+
     pub fn emit_layout_sync(&self) {
         let g = self.inner.read().unwrap();
         let modal_hides = g.modal_hides_tabs || g.modal_open.is_some();
@@ -815,15 +895,18 @@ impl AppState {
             None
         };
 
+        let mut devtools: Option<(Uuid, RectSpec)> = None;
         let mut panes = Vec::new();
         if let Some(aid) = g.active_tab_id {
             if let Some(atab) = g.snapshot.tabs.iter().find(|t| t.id == aid) {
-                if let Some(sid) = atab.split_id {
+                let active_live = if let Some(sid) = atab.split_id {
                     if let Some(sp) = g.snapshot.splits.iter().find(|s| s.id == sid) {
                         let active_focus = sp.focused_tab_id.unwrap_or(aid);
+                        let mut any_live = false;
                         for &tid in &sp.tab_ids {
                             if let Some(tab) = g.snapshot.tabs.iter().find(|t| t.id == tid) {
                                 if Self::is_live_web_url(&tab.url) {
+                                    any_live = true;
                                     if let Some(&rect) = g.pane_rects.get(&tid) {
                                         panes.push(PaneBoundsSpec {
                                             tab_id: tid,
@@ -834,6 +917,9 @@ impl AppState {
                                 }
                             }
                         }
+                        any_live
+                    } else {
+                        false
                     }
                 } else if Self::is_live_web_url(&atab.url) {
                     panes.push(PaneBoundsSpec {
@@ -841,6 +927,23 @@ impl AppState {
                         rect: g.stage_rect,
                         active: true,
                     });
+                    true
+                } else {
+                    false
+                };
+                if cfg!(feature = "cef-engine")
+                    && active_live
+                    && !atab.is_sleeping
+                    && atab.load_error.is_none()
+                    && g.devtools_tabs.contains(&aid)
+                {
+                    let dt_rect = g
+                        .devtools_rect
+                        .and_then(|(id, r)| if id == aid { Some(r) } else { None })
+                        .unwrap_or_else(|| {
+                            Self::fallback_devtools_rect(g.stage_rect, g.settings.devtools_width)
+                        });
+                    devtools = Some((aid, dt_rect));
                 }
             }
         }
@@ -851,6 +954,7 @@ impl AppState {
             panes,
             peek,
             side_panel,
+            devtools,
             modal_hides_tabs: modal_hides,
             cutouts,
         });
@@ -953,7 +1057,7 @@ impl AppState {
     pub fn run_lifecycle_maintenance(&self) {
         let now = Utc::now();
         let on_battery = PowerSessionMonitor::is_on_battery();
-        let (to_sleep, to_archive) = {
+        let (to_sleep, to_archive, deep_sleep_mins) = {
             let g = self.inner.read().unwrap();
             let s = TabLifecyclePolicy::find_tabs_to_sleep(
                 &g.snapshot.tabs,
@@ -968,10 +1072,12 @@ impl AppState {
                 &g.settings,
                 now,
             );
-            (s, a)
+            (s, a, g.settings.performance_profile.deep_sleep_minutes(on_battery))
         };
 
+        let mut any_changed = false;
         if !to_sleep.is_empty() {
+            any_changed = true;
             {
                 let mut g = self.inner.write().unwrap();
                 for t in &mut g.snapshot.tabs {
@@ -991,8 +1097,7 @@ impl AppState {
             }
         }
 
-        // Deep-sleep reclamation: close Chromium renderer process for tabs sleeping > 15m (or > 8 on battery)
-        let deep_sleep_mins = if on_battery { 8 } else { 15 };
+        // Deep-sleep reclamation: close Chromium renderer process for sleeping tabs beyond PerformanceProfile threshold
         let to_discard: Vec<Uuid> = {
             let ss = self.sleeping_since.read().unwrap();
             ss.iter()
@@ -1001,6 +1106,7 @@ impl AppState {
                 .collect()
         };
         if !to_discard.is_empty() {
+            any_changed = true;
             let mut ss = self.sleeping_since.write().unwrap();
             for id in to_discard {
                 ss.remove(&id);
@@ -1008,9 +1114,14 @@ impl AppState {
             }
         }
 
-        for id in to_archive {
-            self.close_tab(id);
+        if !to_archive.is_empty() {
+            any_changed = true;
+            for id in to_archive {
+                self.close_tab(id);
+            }
         }
-        self.emit(HostCommand::SyncChromeUi);
+        if any_changed {
+            self.emit(HostCommand::SyncChromeUi);
+        }
     }
 }

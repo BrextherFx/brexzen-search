@@ -2,19 +2,21 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use brex_core::models::{AiProviderKind, CredentialRecord, RememberedAgent};
+use brex_core::models::{AiProviderKind, CredentialRecord, RememberedAgent, SyncTombstone};
 use brex_core::security::SecretProtector;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct VaultPayload {
     pub credentials: Vec<CredentialRecord>,
     pub ai_api_keys: HashMap<String, String>,
     pub proxy_password: Option<String>,
     pub trusted_agents: Vec<RememberedAgent>,
+    pub cloud_sync_session: Option<String>,
+    pub sync_tombstones: Vec<SyncTombstone>,
 }
 
 pub struct VaultStore {
@@ -54,6 +56,52 @@ impl VaultStore {
         self.gate.lock().unwrap().credentials.clone()
     }
 
+    /// Reads credential metadata, AI key flags, and active trusted agents under ONE lock acquisition.
+    pub fn snapshot_summary(
+        &self,
+    ) -> (
+        Vec<(Uuid, String, String, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>,
+        HashMap<String, bool>,
+        Vec<RememberedAgent>,
+    ) {
+        let mut guard = self.gate.lock().unwrap();
+        let prev_len = guard.trusted_agents.len();
+        Self::prune_expired_agents(&mut guard.trusted_agents);
+        if guard.trusted_agents.len() < prev_len {
+            let _ = self.persist_internal(&guard);
+        }
+        let creds = guard
+            .credentials
+            .iter()
+            .map(|c| {
+                (
+                    c.id,
+                    c.host.clone(),
+                    c.username.clone(),
+                    c.created_utc,
+                    c.last_used_utc,
+                )
+            })
+            .collect();
+        let ai_providers = [
+            AiProviderKind::Local,
+            AiProviderKind::Anthropic,
+            AiProviderKind::OpenAi,
+            AiProviderKind::Gemini,
+            AiProviderKind::OpenRouter,
+            AiProviderKind::Ollama,
+            AiProviderKind::LmStudio,
+        ];
+        let mut ai_flags = HashMap::with_capacity(ai_providers.len());
+        for p in ai_providers {
+            ai_flags.insert(
+                p.camel_name().to_string(),
+                guard.ai_api_keys.contains_key(p.key_name()),
+            );
+        }
+        (creds, ai_flags, guard.trusted_agents.clone())
+    }
+
     pub fn save_or_update_credential(&self, host: &str, username: &str, password: &str) {
         let h = host.to_ascii_lowercase();
         let mut guard = self.gate.lock().unwrap();
@@ -80,10 +128,18 @@ impl VaultStore {
 
     pub fn remove_credential(&self, id: Uuid) -> bool {
         let mut guard = self.gate.lock().unwrap();
+        let target_key = guard
+            .credentials
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| format!("{}|{}", c.host.to_ascii_lowercase(), c.username));
         let prev = guard.credentials.len();
         guard.credentials.retain(|c| c.id != id);
         let removed = guard.credentials.len() < prev;
         if removed {
+            if let Some(key) = target_key {
+                Self::record_tombstone_in(&mut guard.sync_tombstones, "cred", &key);
+            }
             let _ = self.persist_internal(&guard);
         }
         removed
@@ -126,9 +182,14 @@ impl VaultStore {
                 guard
                     .ai_api_keys
                     .insert(provider.key_name().to_string(), k.to_string());
+                guard
+                    .sync_tombstones
+                    .retain(|t| !(t.kind == "ai_key" && t.key == provider.key_name()));
             }
             None => {
-                guard.ai_api_keys.remove(provider.key_name());
+                if guard.ai_api_keys.remove(provider.key_name()).is_some() {
+                    Self::record_tombstone_in(&mut guard.sync_tombstones, "ai_key", provider.key_name());
+                }
             }
         }
         self.persist_internal(&guard)
@@ -148,6 +209,180 @@ impl VaultStore {
         let mut guard = self.gate.lock().unwrap();
         guard.proxy_password = password.filter(|s| !s.is_empty()).map(str::to_string);
         let _ = self.persist_internal(&guard);
+    }
+
+    pub fn get_cloud_sync_session(&self) -> Option<String> {
+        self.gate.lock().unwrap().cloud_sync_session.clone()
+    }
+
+    pub fn set_cloud_sync_session(&self, session_json: Option<&str>) -> Result<(), String> {
+        let mut guard = self.gate.lock().unwrap();
+        guard.cloud_sync_session = session_json.filter(|s| !s.trim().is_empty()).map(str::to_string);
+        self.persist_internal(&guard)
+    }
+
+    pub fn add_tombstone(&self, kind: &str, key: &str) {
+        let clean_kind = kind.trim();
+        let clean_key = key.trim();
+        if clean_kind.is_empty() || clean_key.is_empty() {
+            return;
+        }
+        let mut guard = self.gate.lock().unwrap();
+        Self::record_tombstone_in(&mut guard.sync_tombstones, clean_kind, clean_key);
+        let _ = self.persist_internal(&guard);
+    }
+
+    fn record_tombstone_in(list: &mut Vec<SyncTombstone>, kind: &str, key: &str) {
+        let now = Utc::now();
+        Self::prune_old_tombstones(list, now);
+        if let Some(existing) = list.iter_mut().find(|t| t.kind == kind && t.key == key) {
+            existing.deleted_utc = now;
+        } else {
+            list.push(SyncTombstone {
+                kind: kind.to_string(),
+                key: key.to_string(),
+                deleted_utc: now,
+            });
+        }
+    }
+
+    pub fn get_tombstones(&self) -> Vec<SyncTombstone> {
+        let mut guard = self.gate.lock().unwrap();
+        let now = Utc::now();
+        let prev = guard.sync_tombstones.len();
+        Self::prune_old_tombstones(&mut guard.sync_tombstones, now);
+        if guard.sync_tombstones.len() != prev {
+            let _ = self.persist_internal(&guard);
+        }
+        guard.sync_tombstones.clone()
+    }
+
+    pub fn merge_tombstones(&self, remote: &[SyncTombstone]) -> Vec<SyncTombstone> {
+        let mut guard = self.gate.lock().unwrap();
+        let now = Utc::now();
+        let mut changed = Self::prune_old_tombstones(&mut guard.sync_tombstones, now);
+        for rt in remote {
+            if rt.kind.trim().is_empty() || rt.key.trim().is_empty() {
+                continue;
+            }
+            if now - rt.deleted_utc > Duration::days(30) {
+                continue;
+            }
+            if let Some(existing) = guard
+                .sync_tombstones
+                .iter_mut()
+                .find(|t| t.kind == rt.kind && t.key == rt.key)
+            {
+                if rt.deleted_utc > existing.deleted_utc {
+                    existing.deleted_utc = rt.deleted_utc;
+                    changed = true;
+                }
+            } else {
+                guard.sync_tombstones.push(rt.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.persist_internal(&guard);
+        }
+        guard.sync_tombstones.clone()
+    }
+
+    fn prune_old_tombstones(list: &mut Vec<SyncTombstone>, now: chrono::DateTime<Utc>) -> bool {
+        let prev = list.len();
+        list.retain(|t| (now - t.deleted_utc) <= Duration::days(30));
+        if list.len() > 2000 {
+            list.sort_by(|a, b| b.deleted_utc.cmp(&a.deleted_utc));
+            list.truncate(2000);
+        }
+        list.len() != prev
+    }
+
+    pub fn export_cloud_secrets(
+        &self,
+    ) -> (Vec<CredentialRecord>, HashMap<String, String>, Option<String>) {
+        let guard = self.gate.lock().unwrap();
+        (
+            guard.credentials.clone(),
+            guard.ai_api_keys.clone(),
+            guard.proxy_password.clone(),
+        )
+    }
+
+    pub fn merge_cloud_secrets(
+        &self,
+        incoming_creds: &[CredentialRecord],
+        incoming_ai_keys: &HashMap<String, String>,
+        incoming_proxy_pw: &Option<String>,
+        tombstones: &[SyncTombstone],
+    ) -> bool {
+        let mut guard = self.gate.lock().unwrap();
+        let mut changed = false;
+        // First honor active tombstones for credentials & AI keys (only if deletion is newer than credential update)
+        let prev_cred_len = guard.credentials.len();
+        guard.credentials.retain(|c| {
+            let k = format!("{}|{}", c.host.to_ascii_lowercase(), c.username);
+            !tombstones
+                .iter()
+                .any(|t| t.kind == "cred" && t.key == k && t.deleted_utc >= c.last_used_utc)
+        });
+        if guard.credentials.len() != prev_cred_len {
+            changed = true;
+        }
+        for t in tombstones.iter().filter(|t| t.kind == "ai_key") {
+            if guard.ai_api_keys.remove(&t.key).is_some() {
+                changed = true;
+            }
+        }
+        for rec in incoming_creds {
+            if rec.host.trim().is_empty() || rec.password.is_empty() {
+                continue;
+            }
+            let k = format!("{}|{}", rec.host.to_ascii_lowercase(), rec.username);
+            if tombstones
+                .iter()
+                .any(|t| t.kind == "cred" && t.key == k && t.deleted_utc >= rec.last_used_utc)
+            {
+                continue;
+            }
+            if let Some(existing) = guard
+                .credentials
+                .iter_mut()
+                .find(|c| c.host.eq_ignore_ascii_case(&rec.host) && c.username == rec.username)
+            {
+                if rec.last_used_utc > existing.last_used_utc && rec.password != existing.password {
+                    existing.password = rec.password.clone();
+                    existing.last_used_utc = rec.last_used_utc;
+                    changed = true;
+                }
+            } else {
+                let mut cloned = rec.clone();
+                cloned.host = cloned.host.to_ascii_lowercase();
+                guard.credentials.push(cloned);
+                changed = true;
+            }
+        }
+        for (k, v) in incoming_ai_keys {
+            if tombstones.iter().any(|t| t.kind == "ai_key" && t.key == *k) {
+                continue;
+            }
+            if !v.trim().is_empty() && !guard.ai_api_keys.contains_key(k) {
+                guard.ai_api_keys.insert(k.clone(), v.clone());
+                changed = true;
+            }
+        }
+        if guard.proxy_password.is_none() {
+            if let Some(pw) = incoming_proxy_pw {
+                if !pw.is_empty() {
+                    guard.proxy_password = Some(pw.clone());
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = self.persist_internal(&guard);
+        }
+        changed
     }
 
     pub fn get_trusted_agents(&self) -> Vec<RememberedAgent> {

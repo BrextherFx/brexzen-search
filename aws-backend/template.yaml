@@ -1,0 +1,359 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Brexzen Search Zero-Knowledge E2EE Cloud Sync Backend
+  (Cognito User Pool + API Gateway HTTP API + ARM64 Lambdas + DynamoDB On-Demand + S3 Encrypted Vault)
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+  MaxVaultBytes:
+    Type: Number
+    Default: 52428800 # 50 MiB max compressed encrypted vault blob per user revision
+  EnableDynamoPitr:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 10
+    Environment:
+      Variables:
+        SYNC_TABLE_NAME: !Ref BrexSyncTable
+        VAULT_BUCKET_NAME: !Ref BrexVaultBucket
+        USER_POOL_ID: !Ref BrexUserPool
+        USER_POOL_CLIENT_ID: !Ref BrexUserPoolClient
+        MAX_VAULT_BYTES: !Ref MaxVaultBytes
+
+Resources:
+  BrexUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub brexzen-search-users-${EnvironmentName}
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+
+  BrexUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub brexzen-search-client-${EnvironmentName}
+      UserPoolId: !Ref BrexUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_SRP_AUTH
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+  BrexSyncTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub brexzen-sync-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: ttlEpoch
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !Equals [!Ref EnableDynamoPitr, 'true']
+
+  BrexVaultBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub brexzen-sync-vaults-${EnvironmentName}-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: PruneOldEncryptedVaultRevisions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+              NewerNoncurrentVersions: 3
+
+  BrexVaultBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BrexVaultBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnforceTLSOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt BrexVaultBucket.Arn
+              - !Sub '${BrexVaultBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  BrexHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${BrexUserPool}
+              audience:
+                - !Ref BrexUserPoolClient
+
+  AuthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: auth.handler
+      Policies:
+        - Statement:
+            Effect: Allow
+            Action:
+              - cognito-idp:SignUp
+              - cognito-idp:ConfirmSignUp
+              - cognito-idp:ResendConfirmationCode
+              - cognito-idp:InitiateAuth
+              - cognito-idp:ForgotPassword
+              - cognito-idp:ConfirmForgotPassword
+            Resource: !GetAtt BrexUserPool.Arn
+      Events:
+        Register:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /auth/register
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Confirm:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /auth/confirm
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Resend:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /auth/resend
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Login:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /auth/login
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Refresh:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /auth/refresh
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ForgotPassword:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /auth/forgot-password
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ConfirmForgotPassword:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /auth/confirm-forgot-password
+            Method: POST
+            Auth:
+              Authorizer: NONE
+
+  EnvelopeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: envelope.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BrexSyncTable
+      Events:
+        GetEnvelope:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/envelope
+            Method: GET
+        PutEnvelope:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/envelope
+            Method: PUT
+        GetSecQa:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/secqa
+            Method: GET
+        PutSecQa:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/secqa
+            Method: PUT
+        VerifySecQa:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/secqa/verify
+            Method: POST
+
+  VaultFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: vault.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BrexSyncTable
+        - S3CrudPolicy:
+            BucketName: !Ref BrexVaultBucket
+        - Statement:
+            Effect: Allow
+            Action:
+              - cognito-idp:DeleteUser
+            Resource: '*'
+      Events:
+        GetVault:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/vault
+            Method: GET
+        HeadVault:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/head
+            Method: GET
+        ListDevices:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/devices
+            Method: GET
+        HeartbeatDevice:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/devices
+            Method: POST
+        RevokeDevice:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/devices/{deviceId}
+            Method: DELETE
+        UploadUrl:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/vault/upload-url
+            Method: POST
+        CommitVault:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/vault/commit
+            Method: POST
+        DeleteAccount:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BrexHttpApi
+            Path: /v1/sync/account
+            Method: DELETE
+
+  AuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AuthFunction}
+      RetentionInDays: 14
+
+  EnvelopeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${EnvelopeFunction}
+      RetentionInDays: 14
+
+  VaultLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${VaultFunction}
+      RetentionInDays: 14
+
+Outputs:
+  SyncApiUrl:
+    Description: Base URL to paste into Brexzen Search -> Settings -> Cloud Sync
+    Value: !Sub https://${BrexHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  UserPoolId:
+    Value: !Ref BrexUserPool
+  UserPoolClientId:
+    Value: !Ref BrexUserPoolClient
+  VaultBucketName:
+    Value: !Ref BrexVaultBucket

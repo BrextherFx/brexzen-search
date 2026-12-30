@@ -278,6 +278,7 @@ fn main() {
     }
 
     if !has_smoke {
+        app.start_auto_cloud_sync_loop("linux-webkitgtk");
         let app_upd = Arc::clone(&app);
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;

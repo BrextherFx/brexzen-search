@@ -294,4 +294,32 @@ class BrexCoreTests {
         val relDoc = com.brexther.brexsearch.core.DocumentEngine.parseBytes("rel.xlsx", relXlsx)
         assertEquals("Tokyo", relDoc.sheets[0].rows[0][0])
     }
+
+    @Test
+    fun securityQuestionsZeroKnowledgeRoundtripAndEndpointFallback() {
+        val kdf = com.brexther.brexsearch.core.KdfParams(memoryKib = 4096, iterations = 1, parallelism = 1)
+        val (env, dek, _) = com.brexther.brexsearch.core.CloudSyncEngine.initializeEnvelope("MasterPass!1234", kdf)
+        val questions = listOf("What city did you grow up in?", "What was your first pet's name?")
+        val answers = listOf("Chicago", "Fluffy")
+        val bundle = com.brexther.brexsearch.core.CloudSyncEngine.buildSecurityQuestionsBundle(
+            dek = dek,
+            keyId = env.keyId,
+            questions = questions,
+            answers = answers,
+            kdf = kdf,
+        )
+        assertTrue(bundle.qaVerifyHashB64.isNotBlank())
+        assertFalse(bundle.qaWrappedDekB64.contains("Fluffy"))
+
+        val mixedCase = listOf("  chicago ", "  fluffy  ")
+        val salt = java.util.Base64.getDecoder().decode(bundle.qaSaltB64)
+        val (_, verifyCheck) = com.brexther.brexsearch.core.CloudSyncEngine.deriveQaKeys(mixedCase, salt, bundle.kdf)
+        assertEquals(bundle.qaVerifyHashB64, verifyCheck)
+
+        val recoveredDek = com.brexther.brexsearch.core.CloudSyncEngine.unwrapDekWithSecQa(bundle.qaWrappedDekB64, bundle.qaSaltB64, bundle.kdf, mixedCase)
+        assertTrue(dek.contentEquals(recoveredDek))
+
+        val ep = com.brexther.brexsearch.core.CloudSyncEngine.resolveEndpoint("")
+        assertTrue(ep.startsWith("https://"))
+    }
 }

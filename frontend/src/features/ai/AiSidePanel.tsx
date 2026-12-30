@@ -50,23 +50,40 @@ export function AiSidePanel() {
     setApiKeyInput('');
   };
 
-  const beginPanelResize = (e: React.MouseEvent) => {
+  const beginPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     resizing.current = true;
-    const onMove = (me: MouseEvent) => {
-      if (!resizing.current) return;
-      const w = Math.max(260, Math.min(540, window.innerWidth - me.clientX - 8));
-      document.documentElement.style.setProperty('--sidepanel-w', `${w}px`);
-    };
-    const onUp = (ue: MouseEvent) => {
-      resizing.current = false;
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      const w = Math.max(260, Math.min(540, window.innerWidth - ue.clientX - 8));
-      postToHost({ type: 'update_settings', patch: { sidePanelWidth: w } });
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    document.documentElement.classList.add('is-resizing');
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Best-effort capture
+    }
+  };
+
+  const movePanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizing.current) return;
+    const w = Math.round(Math.max(260, Math.min(540, window.innerWidth - e.clientX - 8)));
+    document.documentElement.style.setProperty('--sidepanel-w', `${w}px`);
+    window.dispatchEvent(new Event('brex:layout-dirty'));
+  };
+
+  const endPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizing.current) return;
+    resizing.current = false;
+    document.documentElement.classList.remove('is-resizing');
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore if detached
+    }
+    const w = Math.round(Math.max(260, Math.min(540, window.innerWidth - e.clientX - 8)));
+    document.documentElement.style.setProperty('--sidepanel-w', `${w}px`);
+    window.dispatchEvent(new Event('brex:layout-dirty'));
+    postToHost({ type: 'update_settings', patch: { sidePanelWidth: w } });
   };
 
   const sendPrompt = (e?: React.FormEvent) => {
@@ -79,7 +96,16 @@ export function AiSidePanel() {
 
   return (
     <aside className="side-panel">
-      <div className="side-panel-resizer" onMouseDown={beginPanelResize} />
+      <div
+        className="side-panel-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize AI Side Panel"
+        onPointerDown={beginPanelResize}
+        onPointerMove={movePanelResize}
+        onPointerUp={endPanelResize}
+        onPointerCancel={endPanelResize}
+      />
 
       <div className="side-panel-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>

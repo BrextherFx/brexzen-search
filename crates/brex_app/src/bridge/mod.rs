@@ -2,6 +2,7 @@
 //! to the React/TypeScript browser shell.
 
 mod agent;
+mod cloud;
 mod commands;
 mod docs;
 mod messages;
@@ -16,13 +17,12 @@ pub use types::*;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use brex_core::color::{OkLabColor, OFFICIAL_SPACE_SWATCH_PAIRS};
 use brex_core::commands::{BrowserCommand, CommandRegistry};
 use brex_core::models::{
-    AiProviderKind, HistoryVisit,
-    Space, TabItem, TabsLayout,
+    HistoryVisit, Space, TabItem, TabsLayout,
 };
 use brex_core::search::{OmniboxRanker, OmniboxSuggestion};
 use brex_core::security::SecretProtector;
@@ -34,7 +34,7 @@ use brex_services::extensions::ExtensionService;
 use brex_services::feeds::LiveFolderPoller;
 use brex_services::lifecycle::UpdateChecker;
 use brex_services::suggestions::SearchSuggester;
-use brex_services::sync::FolderSyncService;
+use brex_services::sync::{CloudSyncClient, FolderSyncService};
 use brex_win::dpapi::DpapiSecretProtector;
 use brex_win::hello::WindowsHelloService;
 use brex_win::ipc::AgentConsentPromptResult;
@@ -46,6 +46,12 @@ use uuid::Uuid;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[derive(Default)]
+struct PersistCoordinator {
+    dirty_gen: u64,
+    flushed_gen: u64,
+    shutdown: bool,
+}
 
 pub struct AppState {
     pub data_manager: ProfileDataManager,
@@ -58,17 +64,30 @@ pub struct AppState {
     pub feed_poller: LiveFolderPoller,
     pub update_checker: UpdateChecker,
     pub sync_service: Mutex<FolderSyncService>,
+    pub cloud_sync: Arc<tokio::sync::Mutex<CloudSyncClient>>,
     pub inner: RwLock<BrowserState>,
     pub(super) host_tx: RwLock<Option<mpsc::UnboundedSender<HostCommand>>>,
     pub(super) win_wake: RwLock<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(super) consent_waiters: Mutex<HashMap<Uuid, oneshot::Sender<AgentConsentPromptResult>>>,
     pub tab_zoom_levels: RwLock<HashMap<Uuid, f64>>,
     pub(super) default_browser_cache: RwLock<(bool, std::time::Instant)>,
-    pub(super) hello_available_cache: bool,
+    pub(super) hello_available_cache: RwLock<Option<bool>>,
     pub sleeping_since: RwLock<HashMap<Uuid, chrono::DateTime<Utc>>>,
     pub doc_sheets_cache: Mutex<HashMap<String, Vec<brex_core::documents::DocumentSheet>>>,
     pub(super) mcp_shutdown: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
     pub mcp_sse_clients: Mutex<HashMap<String, mpsc::UnboundedSender<String>>>,
+    persist_gate: Arc<(Mutex<PersistCoordinator>, Condvar)>,
+    commands_cache: Mutex<Option<(HashMap<String, String>, Value)>>,
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.persist_gate;
+        if let Ok(mut st) = lock.lock() {
+            st.shutdown = true;
+            cv.notify_all();
+        }
+    }
 }
 
 impl AppState {
@@ -103,7 +122,7 @@ impl AppState {
         let extensions = data_manager.load_extensions();
         let contact_card = data_manager.load_contact_card();
         let shortcut_overrides = data_manager.load_shortcut_overrides();
-        let detected_browsers = importer.detect_installed_browsers();
+        let detected_browsers = Vec::new();
 
         if snapshot.spaces.is_empty() {
             snapshot.spaces.push(Space::new(active_profile_id, "Personal"));
@@ -140,6 +159,10 @@ impl AppState {
             .unwrap_or_else(Uuid::new_v4);
 
         let sync_svc = FolderSyncService::new(None);
+        let mut cloud_client = CloudSyncClient::new();
+        let saved_cloud_sess = vault.get_cloud_sync_session();
+        cloud_client.load_session_json(saved_cloud_sess.as_deref());
+        let initial_cloud_status = cloud_client.status(&settings.cloud_sync_endpoint);
         let sidebar_hides_until_edge = settings.sidebar_hides_until_edge;
         let state = BrowserState {
             settings,
@@ -199,6 +222,8 @@ impl AppState {
                 height: 760,
             },
             pane_rects: HashMap::new(),
+            devtools_tabs: std::collections::HashSet::new(),
+            devtools_rect: None,
             shell_cutouts: Vec::new(),
             modal_hides_tabs: false,
             last_page_snapshots: HashMap::new(),
@@ -206,6 +231,8 @@ impl AppState {
             sync_last_synced: None,
             sync_last_error: None,
             sync_other_devices: Vec::new(),
+            cloud_sync_status: initial_cloud_status,
+            cloud_save_code_reveal: None,
             consent_queue: Vec::new(),
             import_preview_cache: None,
             revealed_credentials: HashMap::new(),
@@ -229,9 +256,9 @@ impl AppState {
         };
 
         let is_default = ProtocolRegistrationService::is_default_http_browser();
-        let hello_avail = WindowsHelloService::is_available();
+        let persist_gate = Arc::new((Mutex::new(PersistCoordinator::default()), Condvar::new()));
 
-        Arc::new(Self {
+        let app = Arc::new(Self {
             data_manager,
             vault,
             favicons,
@@ -242,18 +269,77 @@ impl AppState {
             feed_poller: LiveFolderPoller::new(),
             update_checker: UpdateChecker::new(),
             sync_service: Mutex::new(sync_svc),
+            cloud_sync: Arc::new(tokio::sync::Mutex::new(cloud_client)),
             inner: RwLock::new(state),
             host_tx: RwLock::new(None),
             win_wake: RwLock::new(None),
             consent_waiters: Mutex::new(HashMap::new()),
             tab_zoom_levels: RwLock::new(HashMap::new()),
             default_browser_cache: RwLock::new((is_default, std::time::Instant::now())),
-            hello_available_cache: hello_avail,
+            hello_available_cache: RwLock::new(None),
             sleeping_since: RwLock::new(HashMap::new()),
             doc_sheets_cache: Mutex::new(HashMap::new()),
             mcp_shutdown: Mutex::new(None),
             mcp_sse_clients: Mutex::new(HashMap::new()),
-        })
+            persist_gate: Arc::clone(&persist_gate),
+            commands_cache: Mutex::new(None),
+        });
+
+        // Probe slower OS/WinRT checks (Windows Hello & installed browsers) off the cold-start critical path.
+        {
+            let weak_app = Arc::downgrade(&app);
+            let _ = std::thread::Builder::new()
+                .name("brex-boot-probe".into())
+                .spawn(move || {
+                    let hello = WindowsHelloService::is_available();
+                    let Some(strong) = weak_app.upgrade() else { return; };
+                    *strong.hello_available_cache.write().unwrap() = Some(hello);
+                    let browsers = strong.importer.detect_installed_browsers();
+                    strong.inner.write().unwrap().detected_browsers = browsers;
+                });
+        }
+
+        // Background coalesced snapshot persistence worker (~350ms debounce so UI & tab switching stay lock-free).
+        {
+            let weak_app = Arc::downgrade(&app);
+            let gate = Arc::clone(&persist_gate);
+            let _ = std::thread::Builder::new()
+                .name("brex-persist".into())
+                .spawn(move || {
+                    let (lock, cv) = &*gate;
+                    loop {
+                        let target_gen = {
+                            let mut st = lock.lock().unwrap();
+                            while st.dirty_gen <= st.flushed_gen && !st.shutdown {
+                                st = cv.wait(st).unwrap();
+                            }
+                            if st.shutdown {
+                                return;
+                            }
+                            let (after, _) = cv
+                                .wait_timeout_while(st, std::time::Duration::from_millis(350), |s| !s.shutdown)
+                                .unwrap();
+                            if after.shutdown {
+                                return;
+                            }
+                            after.dirty_gen
+                        };
+
+                        let Some(strong) = weak_app.upgrade() else { return; };
+                        let (pid, snap) = {
+                            let g = strong.inner.read().unwrap();
+                            (g.active_profile_id, g.snapshot.clone())
+                        };
+                        strong.data_manager.save_profile_snapshot(pid, &snap);
+                        let mut st = lock.lock().unwrap();
+                        if target_gen > st.flushed_gen {
+                            st.flushed_gen = target_gen;
+                        }
+                    }
+                });
+        }
+
+        app
     }
 
     /// Parses `--mcp-port=<N>` and `--enable-mcp` CLI flags so GUI binaries respect explicit test/runtime overrides.
@@ -295,28 +381,92 @@ impl AppState {
     }
 
     pub fn persist_all(&self) {
-        let g = self.inner.read().unwrap();
-        self.data_manager.save_settings(&g.settings);
-        self.data_manager.save_profiles(&g.profiles);
-        self.data_manager
-            .save_profile_snapshot(g.active_profile_id, &g.snapshot);
-        self.data_manager.save_search_sites(&g.search_sites);
-        self.data_manager.save_keywords(&g.keywords);
-        self.data_manager.save_extensions(&g.extensions);
-        self.data_manager.save_contact_card(&g.contact_card);
-        self.data_manager
-            .save_shortcut_overrides(&g.shortcut_overrides);
+        let (pid, snap, settings, profiles, sites, keywords, exts, card, shortcuts) = {
+            let g = self.inner.read().unwrap();
+            (
+                g.active_profile_id,
+                g.snapshot.clone(),
+                g.settings.clone(),
+                g.profiles.clone(),
+                g.search_sites.clone(),
+                g.keywords.clone(),
+                g.extensions.clone(),
+                g.contact_card.clone(),
+                g.shortcut_overrides.clone(),
+            )
+        };
+        let (lock, _) = &*self.persist_gate;
+        let gen = {
+            let mut st = lock.lock().unwrap();
+            st.dirty_gen = st.dirty_gen.saturating_add(1);
+            st.dirty_gen
+        };
+        self.data_manager.save_settings(&settings);
+        self.data_manager.save_profiles(&profiles);
+        self.data_manager.save_profile_snapshot(pid, &snap);
+        self.data_manager.save_search_sites(&sites);
+        self.data_manager.save_keywords(&keywords);
+        self.data_manager.save_extensions(&exts);
+        self.data_manager.save_contact_card(&card);
+        self.data_manager.save_shortcut_overrides(&shortcuts);
+        if let Ok(mut st) = lock.lock() {
+            if gen > st.flushed_gen {
+                st.flushed_gen = gen;
+            }
+        }
     }
 
     pub fn persist_snapshot(&self) {
-        let g = self.inner.read().unwrap();
-        self.data_manager
-            .save_profile_snapshot(g.active_profile_id, &g.snapshot);
+        let (lock, cv) = &*self.persist_gate;
+        if let Ok(mut st) = lock.lock() {
+            st.dirty_gen = st.dirty_gen.saturating_add(1);
+            cv.notify_one();
+        }
     }
 
     pub fn persist_settings(&self) {
-        let g = self.inner.read().unwrap();
-        self.data_manager.save_settings(&g.settings);
+        let settings = self.inner.read().unwrap().settings.clone();
+        self.data_manager.save_settings(&settings);
+    }
+
+    fn swatches_json() -> &'static Value {
+        static SWATCHES: OnceLock<Value> = OnceLock::new();
+        SWATCHES.get_or_init(|| {
+            Value::Array(
+                OFFICIAL_SPACE_SWATCH_PAIRS
+                    .iter()
+                    .map(|(theme, n, hex, sec)| {
+                        json!({ "theme": theme, "name": n, "hex": hex, "secondary": sec })
+                    })
+                    .collect(),
+            )
+        })
+    }
+
+    fn commands_value_for(&self, overrides: &HashMap<String, String>) -> Value {
+        let mut cache = self.commands_cache.lock().unwrap();
+        if let Some((ref cached_ovr, ref cached_val)) = *cache {
+            if cached_ovr == overrides {
+                return cached_val.clone();
+            }
+        }
+        let effective = CommandRegistry::build_effective_shortcuts(Some(overrides));
+        let dtos: Vec<CommandDto> = CommandRegistry::all()
+            .iter()
+            .map(|c| CommandDto {
+                id: c.id,
+                title: c.title,
+                section: c.section.to_string(),
+                default_shortcut: c.default_shortcut,
+                effective_shortcut: effective
+                    .get(c.id)
+                    .cloned()
+                    .unwrap_or_else(|| c.default_shortcut.to_string()),
+            })
+            .collect();
+        let val = serde_json::to_value(dtos).unwrap_or_else(|_| Value::Array(Vec::new()));
+        *cache = Some((overrides.clone(), val.clone()));
+        val
     }
 
     pub fn compute_state_json(&self) -> Value {
@@ -336,55 +486,19 @@ impl AppState {
             is_dark,
         );
 
-        let effective = CommandRegistry::build_effective_shortcuts(Some(&g.shortcut_overrides));
-        let commands: Vec<CommandDto> = CommandRegistry::all()
-            .iter()
-            .map(|c| CommandDto {
-                id: c.id,
-                title: c.title,
-                section: c.section.to_string(),
-                default_shortcut: c.default_shortcut,
-                effective_shortcut: effective
-                    .get(c.id)
-                    .cloned()
-                    .unwrap_or_else(|| c.default_shortcut.to_string()),
-            })
-            .collect();
-
-        let creds_summary: Vec<CredentialSummary> = self
-            .vault
-            .get_all_credentials()
+        let commands_val = self.commands_value_for(&g.shortcut_overrides);
+        let (raw_creds, ai_keys_configured, trusted_agents) = self.vault.snapshot_summary();
+        let creds_summary: Vec<CredentialSummary> = raw_creds
             .into_iter()
-            .map(|c| CredentialSummary {
-                id: c.id,
-                host: c.host,
-                username: c.username,
-                created_utc: c.created_utc.to_rfc3339(),
-                last_used_utc: c.last_used_utc.to_rfc3339(),
+            .map(|(id, host, username, created_utc, last_used_utc)| CredentialSummary {
+                id,
+                host,
+                username,
+                created_utc: created_utc.to_rfc3339(),
+                last_used_utc: last_used_utc.to_rfc3339(),
             })
             .collect();
-
-        let ai_providers = [
-            AiProviderKind::Local,
-            AiProviderKind::Anthropic,
-            AiProviderKind::OpenAi,
-            AiProviderKind::Gemini,
-            AiProviderKind::OpenRouter,
-            AiProviderKind::Ollama,
-            AiProviderKind::LmStudio,
-        ];
-        let mut ai_keys_configured = HashMap::new();
-        for p in ai_providers {
-            let has_key = self.vault.get_ai_key(p).is_some();
-            ai_keys_configured.insert(p.camel_name().to_string(), has_key);
-        }
-
-        let swatches: Vec<Value> = OFFICIAL_SPACE_SWATCH_PAIRS
-            .iter()
-            .map(|(theme, n, hex, sec)| {
-                json!({ "theme": theme, "name": n, "hex": hex, "secondary": sec })
-            })
-            .collect();
+        let swatches = Self::swatches_json();
 
         let is_default_browser = {
             let mut cache = self.default_browser_cache.write().unwrap();
@@ -394,6 +508,7 @@ impl AppState {
             }
             cache.0
         };
+        let hello_avail = self.hello_available_cache.read().unwrap().unwrap_or(false);
 
         let media_tab = g
             .snapshot
@@ -449,12 +564,12 @@ impl AppState {
             "extensions": g.extensions,
             "contactCard": g.contact_card,
             "shortcutOverrides": g.shortcut_overrides,
-            "commands": commands,
+            "commands": commands_val,
             "detectedBrowsers": g.detected_browsers,
             "importPreview": g.import_preview_cache,
             "credentialsSummary": creds_summary,
             "revealedCredentials": g.revealed_credentials,
-            "trustedAgents": self.vault.get_trusted_agents(),
+            "trustedAgents": trusted_agents,
             "aiKeysConfigured": ai_keys_configured,
             "blockedCounts": g.tab_blocked_counts,
             "aiMessages": g.ai_messages,
@@ -480,6 +595,11 @@ impl AppState {
             "livePreviewDataUrl": if g.modal_open.is_some() { &g.live_preview_data_url } else { &None },
             "peekUrl": g.peek_url,
             "peekTitle": g.peek_title,
+            "devtoolsTabs": if cfg!(feature = "cef-engine") {
+                g.devtools_tabs.iter().copied().collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            },
             "modalOpen": g.modal_open,
             "findBarOpen": g.find_bar_open,
             "findQuery": g.find_query,
@@ -501,7 +621,7 @@ impl AppState {
             "updateLastChecked": g.update_last_checked,
             "updateReadyToInstall": g.update_ready_path.is_some(),
             "isDefaultBrowser": is_default_browser,
-            "isWindowsHelloAvailable": self.hello_available_cache,
+            "isWindowsHelloAvailable": hello_avail,
             "arcPresetActive": g.arc_setup_snapshot.is_some(),
             "isFullscreen": g.is_fullscreen,
             "isMaximized": g.is_maximized,
@@ -510,6 +630,8 @@ impl AppState {
                 "lastError": g.sync_last_error,
                 "otherDevices": g.sync_other_devices,
             },
+            "cloudSync": g.cloud_sync_status,
+            "cloudSaveCodeReveal": g.cloud_save_code_reveal,
             "recentTabOrder": g.recent_tab_history.iter().copied().collect::<Vec<_>>(),
             "mcpRuntime": {
                 "listeningPort": g.mcp_listening_port,

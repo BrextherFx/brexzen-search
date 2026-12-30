@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use brex_core::models::{
     AppSettings, BookmarkNode, ExtensionInfo, KeywordShortcut, Profile, ProfileDataSnapshot,
@@ -13,10 +14,11 @@ use uuid::Uuid;
 pub const CURRENT_SCHEMA_VERSION: i32 = 1;
 
 /// Relational SQLite persistence backend for BrexSearch browser state (`brexsearch.db`).
-/// Uses WAL mode, foreign keys, versioned migrations (`PRAGMA user_version` + `schema_migrations`),
+/// Uses a pooled WAL connection, foreign keys, versioned migrations (`PRAGMA user_version` + `schema_migrations`),
 /// and normalized indexed tables for core entities alongside full snapshot atomicity.
 pub struct BrowserDatabase {
     db_path: PathBuf,
+    conn_pool: Mutex<Option<Connection>>,
 }
 
 impl BrowserDatabase {
@@ -25,7 +27,10 @@ impl BrowserDatabase {
         if let Some(dir) = p.parent() {
             fs::create_dir_all(dir)?;
         }
-        let db = Self { db_path: p };
+        let db = Self {
+            db_path: p,
+            conn_pool: Mutex::new(None),
+        };
         db.run_migrations()?;
         Ok(db)
     }
@@ -34,30 +39,48 @@ impl BrowserDatabase {
         &self.db_path
     }
 
-    fn connect(&self) -> anyhow::Result<Connection> {
+    fn open_configured_connection(&self) -> anyhow::Result<Connection> {
         let conn = Connection::open(&self.db_path)?;
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;",
+             PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;",
         )?;
         Ok(conn)
     }
 
+    fn lock_conn(&self) -> anyhow::Result<MutexGuard<'_, Option<Connection>>> {
+        let mut guard = self.conn_pool.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(self.open_configured_connection()?);
+        }
+        Ok(guard)
+    }
+
+    fn with_conn<R>(&self, f: impl FnOnce(&mut Connection) -> anyhow::Result<R>) -> anyhow::Result<R> {
+        let mut guard = self.lock_conn()?;
+        let conn = guard
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Database connection unavailable"))?;
+        f(conn)
+    }
+
     pub fn schema_version(&self) -> anyhow::Result<i32> {
-        let conn = self.connect()?;
-        let v: i32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
-        Ok(v)
+        self.with_conn(|conn| {
+            let v: i32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+            Ok(v)
+        })
     }
 
     fn run_migrations(&self) -> anyhow::Result<()> {
-        let mut conn = self.connect()?;
-        let current: i32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
-        if current < 1 {
-            let tx = conn.transaction()?;
-            tx.execute_batch(
+        self.with_conn(|conn| {
+            let current: i32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+            if current < 1 {
+                let tx = conn.transaction()?;
+                tx.execute_batch(
                 "CREATE TABLE IF NOT EXISTS schema_migrations (
                     version INTEGER PRIMARY KEY,
                     applied_utc TEXT NOT NULL,
@@ -239,125 +262,130 @@ impl BrowserDatabase {
                     value TEXT NOT NULL
                 );",
             )?;
-            tx.execute(
-                "INSERT OR REPLACE INTO schema_migrations(version, applied_utc, description) VALUES (?1, ?2, ?3)",
-                params![1, Utc::now().to_rfc3339(), "Initial normalized browser SQLite schema"],
-            )?;
-            tx.execute_batch("PRAGMA user_version = 1;")?;
-            tx.commit()?;
-        }
-        Ok(())
+                tx.execute(
+                    "INSERT OR REPLACE INTO schema_migrations(version, applied_utc, description) VALUES (?1, ?2, ?3)",
+                    params![1, Utc::now().to_rfc3339(), "Initial normalized browser SQLite schema"],
+                )?;
+                tx.execute_batch("PRAGMA user_version = 1;")?;
+                tx.commit()?;
+            }
+            Ok(())
+        })
     }
 
     pub fn set_kv_json<T: serde::Serialize>(&self, key: &str, val: &T) -> anyhow::Result<()> {
         let json = serde_json::to_string(val)?;
-        let conn = self.connect()?;
-        conn.execute(
-            "INSERT INTO settings_kv(key, value_json) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-            params![key, json],
-        )?;
-        Ok(())
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO settings_kv(key, value_json) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                params![key, json],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn get_kv_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let conn = self.connect().ok()?;
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT value_json FROM settings_kv WHERE key = ?1",
-                params![key],
-                |r| r.get(0),
-            )
-            .optional()
+        let raw: Option<String> = self
+            .with_conn(|conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT value_json FROM settings_kv WHERE key = ?1",
+                        params![key],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })
             .ok()?;
         raw.and_then(|s| serde_json::from_str(&s).ok())
     }
 
     pub fn save_profiles(&self, profiles: &[Profile]) -> anyhow::Result<()> {
-        let mut conn = self.connect()?;
-        let tx = conn.transaction()?;
-        let keep_ids: Vec<String> = profiles.iter().map(|p| p.id.hyphenated().to_string()).collect();
-        for (idx, p) in profiles.iter().enumerate() {
-            let id_str = p.id.hyphenated().to_string();
-            tx.execute(
-                "INSERT INTO profiles(id, sort_order, name, home_bookmark_folder) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET sort_order = excluded.sort_order, name = excluded.name, home_bookmark_folder = excluded.home_bookmark_folder",
-                params![id_str, idx as i64, p.name, p.home_bookmark_folder],
-            )?;
-        }
-        // Remove deleted profiles only when list non-empty
-        if !keep_ids.is_empty() {
-            let mut existing = Vec::new();
-            {
-                let mut stmt = tx.prepare("SELECT id FROM profiles")?;
-                let mut rows = stmt.query([])?;
-                while let Some(r) = rows.next()? {
-                    existing.push(r.get::<_, String>(0)?);
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let keep_ids: Vec<String> = profiles.iter().map(|p| p.id.hyphenated().to_string()).collect();
+            for (idx, p) in profiles.iter().enumerate() {
+                let id_str = p.id.hyphenated().to_string();
+                tx.execute(
+                    "INSERT INTO profiles(id, sort_order, name, home_bookmark_folder) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(id) DO UPDATE SET sort_order = excluded.sort_order, name = excluded.name, home_bookmark_folder = excluded.home_bookmark_folder",
+                    params![id_str, idx as i64, p.name, p.home_bookmark_folder],
+                )?;
+            }
+            if !keep_ids.is_empty() {
+                let mut existing = Vec::new();
+                {
+                    let mut stmt = tx.prepare("SELECT id FROM profiles")?;
+                    let mut rows = stmt.query([])?;
+                    while let Some(r) = rows.next()? {
+                        existing.push(r.get::<_, String>(0)?);
+                    }
+                }
+                for old_id in existing {
+                    if !keep_ids.contains(&old_id) {
+                        tx.execute("DELETE FROM profiles WHERE id = ?1", params![old_id])?;
+                    }
                 }
             }
-            for old_id in existing {
-                if !keep_ids.contains(&old_id) {
-                    tx.execute("DELETE FROM profiles WHERE id = ?1", params![old_id])?;
-                }
-            }
-        }
-        tx.commit()?;
-        Ok(())
+            tx.commit()?;
+            Ok(())
+        })
     }
 
     pub fn load_profiles(&self) -> anyhow::Result<Vec<Profile>> {
-        let conn = self.connect()?;
-        let mut stmt = conn.prepare(
-            "SELECT id, name, home_bookmark_folder FROM profiles ORDER BY sort_order ASC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            let id_s: String = row.get(0)?;
-            let name: String = row.get(1)?;
-            let home_bookmark_folder: Option<String> = row.get(2)?;
-            Ok((id_s, name, home_bookmark_folder))
-        })?;
-        let mut out = Vec::new();
-        for item in rows {
-            if let Ok((id_s, name, hbf)) = item {
-                if let Ok(id) = Uuid::parse_str(&id_s) {
-                    out.push(Profile {
-                        id,
-                        name,
-                        home_bookmark_folder: hbf,
-                    });
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, name, home_bookmark_folder FROM profiles ORDER BY sort_order ASC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                let id_s: String = row.get(0)?;
+                let name: String = row.get(1)?;
+                let home_bookmark_folder: Option<String> = row.get(2)?;
+                Ok((id_s, name, home_bookmark_folder))
+            })?;
+            let mut out = Vec::new();
+            for item in rows {
+                if let Ok((id_s, name, hbf)) = item {
+                    if let Ok(id) = Uuid::parse_str(&id_s) {
+                        out.push(Profile {
+                            id,
+                            name,
+                            home_bookmark_folder: hbf,
+                        });
+                    }
                 }
             }
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
 
     pub fn save_search_sites(&self, sites: &[SearchSite]) -> anyhow::Result<()> {
-        let mut conn = self.connect()?;
-        let tx = conn.transaction()?;
-        tx.execute("DELETE FROM search_sites", [])?;
-        for (i, s) in sites.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO search_sites(host, sort_order, name, template, aliases_json) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    s.host,
-                    i as i64,
-                    s.name,
-                    s.template,
-                    serde_json::to_string(&s.aliases)?
-                ],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute("DELETE FROM search_sites", [])?;
+            for (i, s) in sites.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO search_sites(host, sort_order, name, template, aliases_json) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        s.host,
+                        i as i64,
+                        s.name,
+                        s.template,
+                        serde_json::to_string(&s.aliases)?
+                    ],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
     }
 
     pub fn load_search_sites(&self) -> Option<Vec<SearchSite>> {
-        let conn = self.connect().ok()?;
-        let mut stmt = conn
-            .prepare("SELECT host, name, template, aliases_json FROM search_sites ORDER BY sort_order ASC")
-            .ok()?;
-        let rows = stmt
-            .query_map([], |r| {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT host, name, template, aliases_json FROM search_sites ORDER BY sort_order ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
                 let host: String = r.get(0)?;
                 let name: String = r.get(1)?;
                 let template: String = r.get(2)?;
@@ -369,41 +397,41 @@ impl BrowserDatabase {
                     template,
                     aliases,
                 })
+            })?;
+            let collected: Vec<SearchSite> = rows.flatten().collect();
+            Ok(if collected.is_empty() {
+                None
+            } else {
+                Some(collected)
             })
-            .ok()?;
-        let collected: Vec<SearchSite> = rows.flatten().collect();
-        if collected.is_empty() {
-            None
-        } else {
-            Some(collected)
-        }
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn save_keywords(&self, keywords: &[KeywordShortcut]) -> anyhow::Result<()> {
-        let mut conn = self.connect()?;
-        let tx = conn.transaction()?;
-        tx.execute("DELETE FROM keywords", [])?;
-        for k in keywords {
-            tx.execute(
-                "INSERT INTO keywords(id, keyword, template) VALUES (?1, ?2, ?3)",
-                params![k.id.hyphenated().to_string(), k.keyword, k.template],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute("DELETE FROM keywords", [])?;
+            for k in keywords {
+                tx.execute(
+                    "INSERT INTO keywords(id, keyword, template) VALUES (?1, ?2, ?3)",
+                    params![k.id.hyphenated().to_string(), k.keyword, k.template],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
     }
 
     pub fn load_keywords(&self) -> Option<Vec<KeywordShortcut>> {
-        let conn = self.connect().ok()?;
-        let has: i64 = conn
-            .query_row("SELECT COUNT(*) FROM keywords", [], |r| r.get(0))
-            .ok()?;
-        if has == 0 {
-            return None;
-        }
-        let mut stmt = conn.prepare("SELECT id, keyword, template FROM keywords").ok()?;
-        let rows = stmt
-            .query_map([], |r| {
+        self.with_conn(|conn| {
+            let has: i64 = conn.query_row("SELECT COUNT(*) FROM keywords", [], |r| r.get(0))?;
+            if has == 0 {
+                return Ok(None);
+            }
+            let mut stmt = conn.prepare("SELECT id, keyword, template FROM keywords")?;
+            let rows = stmt.query_map([], |r| {
                 let id_s: String = r.get(0)?;
                 let keyword: String = r.get(1)?;
                 let template: String = r.get(2)?;
@@ -412,54 +440,52 @@ impl BrowserDatabase {
                     keyword,
                     template,
                 }))
-            })
-            .ok()?;
-        Some(rows.flatten().flatten().collect())
+            })?;
+            Ok(Some(rows.flatten().flatten().collect()))
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn save_extensions(&self, exts: &[ExtensionInfo]) -> anyhow::Result<()> {
-        let mut conn = self.connect()?;
-        let tx = conn.transaction()?;
-        tx.execute("DELETE FROM extensions_meta", [])?;
-        for e in exts {
-            tx.execute(
-                "INSERT INTO extensions_meta(id, name, version, enabled, payload_json) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    e.id,
-                    e.name,
-                    e.version,
-                    if e.enabled { 1 } else { 0 },
-                    serde_json::to_string(e)?
-                ],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute("DELETE FROM extensions_meta", [])?;
+            for e in exts {
+                tx.execute(
+                    "INSERT INTO extensions_meta(id, name, version, enabled, payload_json) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        e.id,
+                        e.name,
+                        e.version,
+                        if e.enabled { 1 } else { 0 },
+                        serde_json::to_string(e)?
+                    ],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
     }
 
     pub fn load_extensions(&self) -> Option<Vec<ExtensionInfo>> {
-        let conn = self.connect().ok()?;
-        let mut stmt = conn
-            .prepare("SELECT payload_json FROM extensions_meta")
-            .ok()?;
-        let rows = stmt
-            .query_map([], |r| {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT payload_json FROM extensions_meta")?;
+            let rows = stmt.query_map([], |r| {
                 let raw: String = r.get(0)?;
                 Ok(serde_json::from_str::<ExtensionInfo>(&raw).ok())
-            })
-            .ok()?;
-        let list: Vec<ExtensionInfo> = rows.flatten().flatten().collect();
-        if list.is_empty() {
-            None
-        } else {
-            Some(list)
-        }
+            })?;
+            let list: Vec<ExtensionInfo> = rows.flatten().flatten().collect();
+            Ok(if list.is_empty() { None } else { Some(list) })
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn save_profile_snapshot(&self, profile_id: Uuid, snap: &ProfileDataSnapshot) -> anyhow::Result<()> {
         let pid = profile_id.hyphenated().to_string();
-        let mut conn = self.connect()?;
-        let tx = conn.transaction()?;
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
         tx.execute(
             "INSERT OR IGNORE INTO profiles(id, sort_order, name, home_bookmark_folder) VALUES (?1, 999, 'Profile', NULL)",
             params![pid],
@@ -705,11 +731,12 @@ impl BrowserDatabase {
 
         tx.commit()?;
         Ok(())
+        })
     }
 
     pub fn load_profile_snapshot(&self, profile_id: Uuid) -> anyhow::Result<Option<ProfileDataSnapshot>> {
         let pid = profile_id.hyphenated().to_string();
-        let conn = self.connect()?;
+        self.with_conn(|conn| {
         let extras: Option<(String, String, String, String, String)> = conn
             .query_row(
                 "SELECT windows_json, meetings_json, split_presets_json, decks_json, bookmarks_tree_json
@@ -883,15 +910,17 @@ impl BrowserDatabase {
         }
 
         Ok(Some(snap))
+        })
     }
 
     pub fn delete_profile(&self, profile_id: Uuid) -> anyhow::Result<()> {
-        let conn = self.connect()?;
-        conn.execute(
-            "DELETE FROM profiles WHERE id = ?1",
-            params![profile_id.hyphenated().to_string()],
-        )?;
-        Ok(())
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM profiles WHERE id = ?1",
+                params![profile_id.hyphenated().to_string()],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> anyhow::Result<()> {
@@ -919,8 +948,10 @@ impl BrowserDatabase {
     }
 
     pub fn backup_to(&self, dest_path: impl AsRef<Path>) -> anyhow::Result<()> {
-        let conn = self.connect()?;
-        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        self.with_conn(|conn| {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            Ok(())
+        })?;
         if let Some(p) = dest_path.as_ref().parent() {
             fs::create_dir_all(p)?;
         }
@@ -932,6 +963,7 @@ impl BrowserDatabase {
         if !backup_path.as_ref().is_file() {
             anyhow::bail!("Backup file does not exist");
         }
+        *self.conn_pool.lock().unwrap() = None;
         let base_str = self.db_path.to_string_lossy();
         let _ = fs::remove_file(format!("{base_str}-wal"));
         let _ = fs::remove_file(format!("{base_str}-shm"));

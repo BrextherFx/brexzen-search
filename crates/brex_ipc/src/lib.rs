@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use brex_core::models::{AppearanceLook, DownloadState, GlassStyle, PermissionChoice};
+use brex_core::models::{
+    AppearanceLook, DownloadControlAction, DownloadState, GlassStyle, PermissionChoice,
+};
 use brex_core::search::OmniboxSuggestion;
 
 /// Pixel rectangle relative to the parent browser window client area.
@@ -212,6 +214,11 @@ pub enum EngineCommand {
         tab_id: Uuid,
         inspect_x: Option<i32>,
         inspect_y: Option<i32>,
+        docked: bool,
+        dock_rect: Option<RectBounds>,
+    },
+    CloseDevTools {
+        tab_id: Uuid,
     },
     PrintTab {
         tab_id: Uuid,
@@ -235,6 +242,7 @@ pub enum EngineCommand {
         panes: Vec<PaneLayoutSpec>,
         peek: Option<(String, RectBounds)>,
         side_panel: Option<(String, RectBounds)>,
+        devtools: Option<(Uuid, RectBounds)>,
         modal_hides_tabs: bool,
         cutouts: Vec<RectBounds>,
     },
@@ -248,6 +256,10 @@ pub enum EngineCommand {
         title: String,
         topmost: bool,
         borderless: bool,
+    },
+    ControlDownload {
+        download_id: Uuid,
+        action: DownloadControlAction,
     },
     ToggleGlobalLauncher,
     WindowAction(WindowControlAction),
@@ -363,6 +375,19 @@ pub enum EngineEvent {
     },
     TabFocused {
         tab_id: Uuid,
+    },
+    DevToolsPopupCreated {
+        tab_id: Uuid,
+        hwnd: isize,
+    },
+    DevToolsClosed {
+        tab_id: Uuid,
+        docked: bool,
+    },
+    DevToolsRequested {
+        tab_id: Uuid,
+        inspect_x: Option<i32>,
+        inspect_y: Option<i32>,
     },
     DestroyChildWindow {
         hwnd: isize,

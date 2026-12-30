@@ -20,8 +20,17 @@ import com.brexther.brexsearch.core.AppUpdateManager
 import com.brexther.brexsearch.core.AutotypeEngine
 import com.brexther.brexsearch.core.BlockVerdict
 import com.brexther.brexsearch.core.ClickTrackerStripper
+import com.brexther.brexsearch.core.CloudSyncEngine
+import com.brexther.brexsearch.core.CloudSyncSession
+import com.brexther.brexsearch.core.CloudSyncStatus
 import com.brexther.brexsearch.core.DocumentEngine
+import com.brexther.brexsearch.core.KdfParams
 import com.brexther.brexsearch.core.McpBrowserBridge
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.brexther.brexsearch.core.McpHttpServer
 import com.brexther.brexsearch.core.ParsedLocalDocument
 import com.brexther.brexsearch.core.ReleaseUpdateInfo
@@ -113,6 +122,8 @@ data class BrowserUiState(
     val mcpError: String? = null,
     val mcpRequestCount: Long = 0L,
     val mcpTestOutput: String = "",
+    val cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
+    val cloudSaveCodeReveal: String? = null,
     val toastMessage: String? = null,
 ) {
     val activeSpace: BrowserSpace
@@ -136,8 +147,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     private val currentAppVersion: String = BuildConfig.VERSION_NAME.substringBefore("-")
+    private val cloudJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private var cloudSession: CloudSyncSession? = null
+    private var unlockedCloudDek: ByteArray? = null
+    @Volatile
+    private var dirtySeq: Long = 0L
     private var suggestJob: Job? = null
     private var updateJob: Job? = null
+    private var autoSyncJob: Job? = null
+
+    init {
+        startAutoCloudSyncLoop()
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -379,12 +400,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun createInitialState(): BrowserUiState {
         val loaded = repository.loadWorkspace()
         val keyStatus = AiProviderKind.entries.associateWith { vault.hasAiKey(it) }
+        val loadedSession = vault.getCloudSessionJson()?.let { raw ->
+            runCatching { cloudJson.decodeFromString<CloudSyncSession>(raw) }.getOrNull()
+        }
+        cloudSession = loadedSession
+        loadedSession?.cachedDekB64?.let { b64 ->
+            runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull()?.takeIf { it.size == 32 }?.let {
+                unlockedCloudDek = it
+            }
+        }
         return BrowserUiState(
             workspace = loaded,
             passwords = vault.loadPasswords(),
             passwordsUnlocked = !loaded.settings.requireBiometricForPasswords,
             showSetupWizard = !loaded.settings.welcomed,
             keySaveStatus = keyStatus,
+            cloudSyncStatus = buildCloudStatus(loaded.settings.cloudSyncEndpoint, syncing = false, err = null),
             cacheBytes = 0L,
         )
     }
@@ -396,12 +427,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             toPersist = updated
             state.copy(workspace = updated)
         }
+        dirtySeq += 1L
         val snap = toPersist
         if (snap != null) {
             persistScope.launch {
                 repository.saveWorkspace(snap)
             }
         }
+    }
+
+    private fun withTombstone(ws: PersistedWorkspace, kind: String, key: String): List<com.brexther.brexsearch.model.SyncTombstone> {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return ws.tombstones
+        val nowIso = java.time.Instant.now().toString()
+        val cutoff = java.time.Instant.now().minusSeconds(30L * 86400L)
+        val kept = ws.tombstones.filter { t ->
+            runCatching { java.time.Instant.parse(t.deletedUtc).isAfter(cutoff) }.getOrDefault(false) &&
+                !(t.kind == kind && t.key.equals(cleanKey, ignoreCase = true))
+        }
+        return (kept + com.brexther.brexsearch.model.SyncTombstone(kind = kind, key = cleanKey, deletedUtc = nowIso)).takeLast(2000)
+    }
+
+    fun setTabViewMode(mode: com.brexther.brexsearch.model.TabViewMode) {
+        updateSettings { it.copy(tabViewMode = mode) }
     }
 
     fun showToast(msg: String) {
@@ -835,7 +883,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             remaining.last { it.spaceId == activeSpace }.id
         } else ws.activeTabId
         webTabDestroyer?.invoke(tabId)
-        updateWorkspace { it.copy(tabs = remaining, activeTabId = nextActive) }
+        updateWorkspace {
+            val nextTs = if (!closing.isHome && !closing.isPrivate) withTombstone(it, "tab", closing.id) else it.tombstones
+            it.copy(tabs = remaining, activeTabId = nextActive, tombstones = nextTs)
+        }
 
         if (closing.isPrivate && remaining.none { it.isPrivate }) {
             CookieManager.getInstance().removeSessionCookies(null)
@@ -1080,7 +1131,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteBookmark(id: String) {
-        updateWorkspace { ws -> ws.copy(bookmarks = ws.bookmarks.filterNot { it.id == id }) }
+        updateWorkspace { ws ->
+            val victim = ws.bookmarks.find { it.id == id }
+            val nextTs = victim?.let { withTombstone(ws, "bookmark", it.url) } ?: ws.tombstones
+            ws.copy(bookmarks = ws.bookmarks.filterNot { it.id == id }, tombstones = nextTs)
+        }
     }
 
     fun addBookmarkManual(title: String, url: String, folder: String, isFav: Boolean) {
@@ -1108,7 +1163,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteHistoryEntry(id: String) {
-        updateWorkspace { ws -> ws.copy(history = ws.history.filterNot { it.id == id }) }
+        updateWorkspace { ws ->
+            val victim = ws.history.find { it.id == id }
+            val nextTs = victim?.let { withTombstone(ws, "history", it.url) } ?: ws.tombstones
+            ws.copy(history = ws.history.filterNot { it.id == id }, tombstones = nextTs)
+        }
     }
 
     fun enqueueDownload(context: Context, url: String, userAgent: String, contentDisposition: String, mimeType: String, contentLength: Long) {
@@ -1142,8 +1201,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         showToast(if (sysId >= 0) "Downloading $guessedName" else "Download could not be queued for $guessedName")
     }
 
-    fun removeDownloadRecord(id: String) {
-        updateWorkspace { ws -> ws.copy(downloads = ws.downloads.filterNot { it.id == id }) }
+    fun cancelDownload(context: Context, dl: DownloadEntry) {
+        if (dl.systemDownloadId >= 0L) {
+            runCatching {
+                val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.remove(dl.systemDownloadId)
+            }
+        }
+        updateWorkspace { ws ->
+            ws.copy(
+                downloads = ws.downloads.map {
+                    if (it.id == dl.id) it.copy(status = "Cancelled") else it
+                },
+            )
+        }
+        showToast("Download cancelled")
+    }
+
+    fun removeDownloadRecord(context: Context, dl: DownloadEntry) {
+        if (dl.status.equals("Downloading", ignoreCase = true) && dl.systemDownloadId >= 0L) {
+            runCatching {
+                val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.remove(dl.systemDownloadId)
+            }
+        }
+        updateWorkspace { ws -> ws.copy(downloads = ws.downloads.filterNot { it.id == dl.id }) }
     }
 
     fun openDocumentUri(context: Context, uri: Uri) {
@@ -1296,9 +1378,474 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deletePassword(id: String) {
+        val victim = _uiState.value.passwords.find { it.id == id }
         val next = _uiState.value.passwords.filterNot { it.id == id }
         vault.savePasswords(next)
         _uiState.update { it.copy(passwords = next) }
+        if (victim != null) {
+            updateWorkspace { ws ->
+                ws.copy(tombstones = withTombstone(ws, "cred", "${victim.domain.lowercase()}|${victim.username}"))
+            }
+        }
+    }
+
+    fun copyPasswordWithAutoClear(context: Context, password: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText("Brexzen Password", password).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+            }
+        }
+        cm.setPrimaryClip(clip)
+        val clearSecs = _uiState.value.workspace.settings.clipboardAutoClearSecs
+        if (clearSecs > 0) {
+            showToast("Copied password — clipboard auto-clears in ${clearSecs}s")
+            viewModelScope.launch {
+                delay(clearSecs * 1000L)
+                val current = runCatching {
+                    cm.primaryClip?.getItemAt(0)?.text?.toString()
+                }.getOrNull()
+                if (current == password) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        cm.clearPrimaryClip()
+                    } else {
+                        cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
+                }
+            }
+        } else {
+            showToast("Copied password")
+        }
+    }
+
+    // ---- Zero-Knowledge AWS Cloud Sync ----
+
+    private fun buildCloudStatus(endpointFallback: String, syncing: Boolean, err: String?): CloudSyncStatus {
+        val sess = cloudSession
+        val customEp = endpointFallback.trim().trimEnd('/')
+        val effectiveEp = sess?.endpoint?.ifBlank { null }
+            ?: customEp.ifBlank { BuildConfig.CLOUD_SYNC_URL.ifBlank { "https://sync.brexzen.app" } }
+        return CloudSyncStatus(
+            configured = effectiveEp.isNotBlank(),
+            signedIn = !sess?.idToken.isNullOrBlank(),
+            pendingConfirmation = sess?.pendingConfirmation == true,
+            envelopeInitialized = sess?.envelope != null,
+            unlocked = unlockedCloudDek != null,
+            syncing = syncing,
+            email = sess?.email.orEmpty(),
+            endpoint = effectiveEp,
+            revision = sess?.revision ?: 0L,
+            lastSynced = sess?.lastSyncedUtc,
+            lastError = err,
+            hasSecurityQuestions = sess?.securityQuestions?.isNotEmpty() == true,
+            securityQuestions = sess?.securityQuestions ?: emptyList(),
+            connectedDevices = sess?.connectedDevices ?: emptyList(),
+            effectiveEndpoint = effectiveEp,
+            hasCustomEndpoint = customEp.isNotEmpty(),
+            deviceId = sess?.deviceId.orEmpty(),
+            deviceName = sess?.deviceName.orEmpty(),
+        )
+    }
+
+    private fun persistCloudSession(syncing: Boolean = false, err: String? = null) {
+        val serialized = cloudSession?.let { cloudJson.encodeToString(it) }
+        vault.saveCloudSessionJson(serialized)
+        val ep = _uiState.value.workspace.settings.cloudSyncEndpoint
+        _uiState.update { it.copy(cloudSyncStatus = buildCloudStatus(ep, syncing, err)) }
+    }
+
+    fun cloudRegister(endpoint: String, email: String, password: String) {
+        val ep = endpoint.trim().trimEnd('/').ifBlank { _uiState.value.workspace.settings.cloudSyncEndpoint }
+        if (endpoint.isNotBlank()) updateSettings { it.copy(cloudSyncEndpoint = ep) }
+        _uiState.update { it.copy(cloudSyncStatus = buildCloudStatus(ep, syncing = true, err = null)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CloudSyncEngine.registerAccount(ep, email, password) }.fold(
+                onSuccess = { sess ->
+                    cloudSession = sess
+                    persistCloudSession()
+                    if (!sess.pendingConfirmation) {
+                        cloudSignIn(ep, email, password)
+                    } else {
+                        showToast("Verification code sent to ${sess.email}")
+                    }
+                },
+                onFailure = { e -> persistCloudSession(err = e.message) },
+            )
+        }
+    }
+
+    fun cloudConfirm(endpoint: String, email: String, code: String, password: String) {
+        val ep = endpoint.trim().trimEnd('/')
+        _uiState.update { it.copy(cloudSyncStatus = buildCloudStatus(ep, syncing = true, err = null)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CloudSyncEngine.confirmEmail(ep, email, code) }.fold(
+                onSuccess = {
+                    if (password.isNotBlank()) {
+                        cloudSignIn(ep, email, password)
+                    } else {
+                        cloudSession = cloudSession?.copy(pendingConfirmation = false)
+                        persistCloudSession()
+                        showToast("Email verified — sign in to continue")
+                    }
+                },
+                onFailure = { e -> persistCloudSession(err = e.message) },
+            )
+        }
+    }
+
+    fun cloudSignIn(endpoint: String, email: String, password: String) {
+        val ep = endpoint.trim().trimEnd('/').ifBlank { _uiState.value.workspace.settings.cloudSyncEndpoint }
+        if (endpoint.isNotBlank()) updateSettings { it.copy(cloudSyncEndpoint = ep) }
+        _uiState.update { it.copy(cloudSyncStatus = buildCloudStatus(ep, syncing = true, err = null)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CloudSyncEngine.signIn(ep, email, password) }.fold(
+                onSuccess = { (sess, autoDek) ->
+                    unlockedCloudDek?.fill(0)
+                    unlockedCloudDek = autoDek
+                    val finalSess = if (autoDek != null) {
+                        runCatching { CloudSyncEngine.heartbeatAndListDevices(sess).first }.getOrDefault(sess)
+                    } else sess
+                    cloudSession = finalSess
+                    persistCloudSession()
+                    if (autoDek != null) {
+                        updateSettings { it.copy(cloudSyncEnabled = true) }
+                        cloudSyncNow()
+                        showToast("Signed in — syncing History, Tabs, Passwords & Member ID…")
+                    } else {
+                        showToast(if (finalSess.envelope != null) "Signed in — unlock with Passphrase or Security Questions" else "Signed in — set up Security Questions & Cloud Vault")
+                    }
+                },
+                onFailure = { e -> persistCloudSession(err = e.message) },
+            )
+        }
+    }
+
+    fun cloudSetupVault(
+        masterPassphrase: String,
+        rememberOnDevice: Boolean = true,
+        questions: List<String> = emptyList(),
+        answers: List<String> = emptyList(),
+    ) {
+        val sess = cloudSession ?: return
+        _uiState.update { it.copy(cloudSyncStatus = buildCloudStatus(sess.endpoint, syncing = true, err = null)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val (env, dek, code) = CloudSyncEngine.initializeEnvelope(masterPassphrase, KdfParams())
+                CloudSyncEngine.uploadEnvelope(sess, env)
+                val b64Dek = if (rememberOnDevice) java.util.Base64.getEncoder().encodeToString(dek) else null
+                var nextSess = sess.copy(envelope = env, cachedDekB64 = b64Dek)
+                if (questions.size >= 2 && answers.size == questions.size) {
+                    nextSess = CloudSyncEngine.saveSecurityQuestions(nextSess, dek, questions, answers)
+                }
+                nextSess = runCatching { CloudSyncEngine.heartbeatAndListDevices(nextSess).first }.getOrDefault(nextSess)
+                Triple(nextSess, dek, code)
+            }.fold(
+                onSuccess = { (nextSess, dek, code) ->
+                    cloudSession = nextSess
+                    unlockedCloudDek?.fill(0)
+                    unlockedCloudDek = dek
+                    _uiState.update { it.copy(cloudSaveCodeReveal = code) }
+                    updateSettings { it.copy(cloudSyncEnabled = true) }
+                    persistCloudSession()
+                    cloudSyncNow()
+                },
+                onFailure = { e -> persistCloudSession(err = e.message) },
+            )
+        }
+    }
+
+    fun cloudResendCode(endpoint: String = "", email: String) {
+        val ep = endpoint.trim().ifBlank { _uiState.value.workspace.settings.cloudSyncEndpoint }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CloudSyncEngine.resendCode(ep, email) }.fold(
+                onSuccess = { showToast("New 6-digit verification code sent to email") },
+                onFailure = { e -> showToast("Resend failed: ${e.message}") },
+            )
+        }
+    }
+
+    fun cloudForgotPassword(endpoint: String = "", email: String) {
+        val ep = endpoint.trim().ifBlank { _uiState.value.workspace.settings.cloudSyncEndpoint }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CloudSyncEngine.sendForgotPasswordOtp(ep, email) }.fold(
+                onSuccess = { dest -> showToast("Password reset OTP sent to $dest") },
+                onFailure = { e -> persistCloudSession(err = e.message) },
+            )
+        }
+    }
+
+    fun cloudRecoverWithOtpAndSecQa(
+        endpoint: String = "",
+        email: String,
+        otpCode: String,
+        newPassword: String,
+        answers: List<String>,
+    ) {
+        val ep = endpoint.trim().ifBlank { _uiState.value.workspace.settings.cloudSyncEndpoint }
+        persistCloudSession(syncing = true, err = null)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                CloudSyncEngine.recoverWithOtpAndSecQa(ep, email, otpCode, newPassword, answers)
+            }.fold(
+                onSuccess = { (sess, dek, unlocked) ->
+                    unlockedCloudDek?.fill(0)
+                    unlockedCloudDek = dek
+                    val withDev = if (unlocked && dek != null) {
+                        runCatching { CloudSyncEngine.heartbeatAndListDevices(sess).first }.getOrDefault(sess)
+                    } else sess
+                    cloudSession = withDev
+                    if (unlocked && dek != null) {
+                        updateSettings { it.copy(cloudSyncEnabled = true) }
+                        persistCloudSession()
+                        cloudSyncNow()
+                        showToast("Account & Vault recovered! Syncing all data…")
+                    } else {
+                        persistCloudSession()
+                        showToast("Password reset! Initialize cloud vault.")
+                    }
+                },
+                onFailure = { e -> persistCloudSession(err = e.message) },
+            )
+        }
+    }
+
+    fun cloudSaveSecurityQuestions(questions: List<String>, answers: List<String>) {
+        val sess = cloudSession ?: return
+        val dek = unlockedCloudDek ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                CloudSyncEngine.saveSecurityQuestions(sess, dek, questions, answers)
+            }.fold(
+                onSuccess = { updated ->
+                    cloudSession = updated
+                    persistCloudSession()
+                    showToast("Cloud Security Questions encrypted & saved")
+                },
+                onFailure = { e -> persistCloudSession(err = e.message) },
+            )
+        }
+    }
+
+    fun cloudRefreshDevices() {
+        val sess = cloudSession ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CloudSyncEngine.heartbeatAndListDevices(sess) }.onSuccess { (updated, _) ->
+                cloudSession = updated
+                persistCloudSession()
+            }
+        }
+    }
+
+    fun cloudRevokeDevice(deviceId: String) {
+        val sess = cloudSession ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CloudSyncEngine.revokeDevice(sess, deviceId) }.fold(
+                onSuccess = { updated ->
+                    cloudSession = updated
+                    persistCloudSession()
+                    showToast("Device removed from live sync")
+                },
+                onFailure = { e -> showToast("Revoke failed: ${e.message}") },
+            )
+        }
+    }
+
+    private fun startAutoCloudSyncLoop() {
+        autoSyncJob?.cancel()
+        autoSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            var lastPushedSeq = dirtySeq
+            var dirtySinceMs: Long? = null
+            var lastHeadMs = 0L
+            var lastHeartbeatMs = 0L
+            kotlinx.coroutines.delay(3000L)
+            while (true) {
+                kotlinx.coroutines.delay(1000L)
+                val sess = cloudSession
+                val dek = unlockedCloudDek
+                val enabled = _uiState.value.workspace.settings.cloudSyncEnabled
+                if (!enabled || sess == null || dek == null) {
+                    dirtySinceMs = null
+                    lastPushedSeq = dirtySeq
+                    continue
+                }
+                val curSeq = dirtySeq
+                if (curSeq != lastPushedSeq && dirtySinceMs == null) {
+                    dirtySinceMs = System.currentTimeMillis()
+                }
+                var shouldSync = false
+                val dSince = dirtySinceMs
+                if (dSince != null && System.currentTimeMillis() - dSince >= 2000L) {
+                    shouldSync = true
+                    dirtySinceMs = null
+                }
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastHeartbeatMs >= 300_000L) {
+                    lastHeartbeatMs = nowMs
+                    runCatching { CloudSyncEngine.heartbeatAndListDevices(sess) }.onSuccess { (updated, _) ->
+                        cloudSession = updated
+                        persistCloudSession()
+                    }
+                }
+                if (!shouldSync && nowMs - lastHeadMs >= 15_000L) {
+                    lastHeadMs = nowMs
+                    val remoteAhead = runCatching { CloudSyncEngine.checkHeadRevision(sess) }.getOrNull()
+                    if (remoteAhead != null) {
+                        shouldSync = true
+                    }
+                }
+                if (shouldSync && !_uiState.value.cloudSyncStatus.syncing) {
+                    performSyncPass(sess, dek)
+                    lastPushedSeq = dirtySeq
+                }
+            }
+        }
+    }
+
+    fun cloudUnlock(secret: String, useSaveCode: Boolean, rememberOnDevice: Boolean) {
+        val sess = cloudSession ?: return
+        val env = sess.envelope ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dek = if (useSaveCode) {
+                    CloudSyncEngine.unlockWithSaveCode(env, secret)
+                } else {
+                    CloudSyncEngine.unlockWithPassphrase(env, secret)
+                }
+                val b64Dek = if (rememberOnDevice) java.util.Base64.getEncoder().encodeToString(dek) else null
+                cloudSession = sess.copy(cachedDekB64 = b64Dek)
+                unlockedCloudDek = dek
+            }.fold(
+                onSuccess = {
+                    persistCloudSession()
+                    cloudSyncNow()
+                },
+                onFailure = { e -> persistCloudSession(err = "Unlock failed: ${e.message}") },
+            )
+        }
+    }
+
+    fun ackCloudSaveCode() {
+        _uiState.update { it.copy(cloudSaveCodeReveal = null) }
+    }
+
+    fun cloudSyncNow() {
+        val sess = cloudSession ?: return
+        val dek = unlockedCloudDek ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            performSyncPass(sess, dek, notifyUser = true)
+        }
+    }
+
+    private fun performSyncPass(sess: CloudSyncSession, dek: ByteArray, notifyUser: Boolean = false) {
+        _uiState.update { it.copy(cloudSyncStatus = buildCloudStatus(sess.endpoint, syncing = true, err = null)) }
+        val st = _uiState.value
+        val aiKeysMap = AiProviderKind.entries
+            .mapNotNull { k -> vault.getAiKey(k).takeIf { it.isNotBlank() }?.let { k.name to it } }
+            .toMap()
+        runCatching {
+            val hbSess = runCatching { CloudSyncEngine.heartbeatAndListDevices(sess).first }.getOrDefault(sess)
+            CloudSyncEngine.syncWorkspace(hbSess, dek, st.workspace, st.passwords, aiKeysMap)
+        }.fold(
+            onSuccess = { (nextSess, remotePayload) ->
+                cloudSession = nextSess
+                if (remotePayload != null) {
+                    applyCloudRemotePayload(remotePayload)
+                }
+                persistCloudSession()
+                if (notifyUser) showToast("Cloud Sync up to date (rev #${nextSess.revision})")
+            },
+            onFailure = { e -> persistCloudSession(err = e.message) },
+        )
+    }
+
+    private fun applyCloudRemotePayload(remote: com.brexther.brexsearch.core.MobileCloudPayload) {
+        val mergedTombstones = (_uiState.value.workspace.tombstones + remote.tombstones)
+            .distinctBy { "${it.kind}:${it.key.lowercase()}" }
+            .takeLast(2000)
+        val deadTabs = mergedTombstones.filter { it.kind == "tab" }.map { it.key }.toSet()
+        val deadBms = mergedTombstones.filter { it.kind == "bookmark" }.map { it.key.lowercase() }.toSet()
+        val deadHist = mergedTombstones.filter { it.kind == "history" }.map { it.key.lowercase() }.toSet()
+        val deadCreds = mergedTombstones.filter { it.kind == "cred" }.map { it.key.lowercase() }.toSet()
+        val deadAiKeys = mergedTombstones.filter { it.kind == "ai_key" }.map { it.key }.toSet()
+
+        val s = _uiState.value.workspace.settings
+        if (s.cloudSyncSpacesBookmarks || s.cloudSyncProfile || s.cloudSyncHistoryRules || remote.tombstones.isNotEmpty()) {
+            updateWorkspace { ws ->
+                var nextSettings = ws.settings
+                if (s.cloudSyncProfile) {
+                    remote.identity?.let { remId ->
+                        if (ws.settings.identity.firstName.isBlank() && remId.firstName.isNotBlank()) {
+                            nextSettings = nextSettings.copy(identity = remId, welcomed = true)
+                        }
+                    }
+                }
+                val mergedSpaces = if (s.cloudSyncSpacesBookmarks && !remote.spaces.isNullOrEmpty()) {
+                    (ws.spaces + remote.spaces.filter { r -> ws.spaces.none { it.id == r.id } })
+                } else ws.spaces
+                val mergedBookmarks = (if (s.cloudSyncSpacesBookmarks && !remote.bookmarks.isNullOrEmpty()) {
+                    ws.bookmarks + remote.bookmarks.filter { r -> ws.bookmarks.none { it.url == r.url } }
+                } else ws.bookmarks).filterNot { it.url.lowercase() in deadBms }
+                val mergedTabs = (if (s.cloudSyncSpacesBookmarks && !remote.tabs.isNullOrEmpty()) {
+                    ws.tabs + remote.tabs.filterNot { it.isPrivate }.filter { rt -> ws.tabs.none { it.id == rt.id } }
+                } else ws.tabs).filterNot { it.id in deadTabs }
+                val mergedHistory = (if (s.cloudSyncHistoryRules && !remote.history.isNullOrEmpty()) {
+                    (ws.history + remote.history.filter { r -> ws.history.none { it.url == r.url && it.visitedAt == r.visitedAt } })
+                } else ws.history).filterNot { it.url.lowercase() in deadHist }.sortedByDescending { it.visitedAt }.take(500)
+                ws.copy(
+                    settings = nextSettings,
+                    spaces = mergedSpaces,
+                    bookmarks = mergedBookmarks,
+                    tabs = mergedTabs,
+                    history = mergedHistory,
+                    tombstones = mergedTombstones,
+                )
+            }
+        }
+        if (s.cloudSyncPasswords) {
+            val filteredLocal = _uiState.value.passwords.filterNot {
+                "${it.domain.lowercase()}|${it.username.lowercase()}" in deadCreds
+            }
+            val addedRemote = remote.credentials.orEmpty().filter { rc ->
+                val k = "${rc.domain.lowercase()}|${rc.username.lowercase()}"
+                k !in deadCreds && filteredLocal.none { it.domain.equals(rc.domain, true) && it.username == rc.username }
+            }
+            val nextCreds = filteredLocal + addedRemote
+            if (nextCreds.size != _uiState.value.passwords.size || addedRemote.isNotEmpty()) {
+                vault.savePasswords(nextCreds)
+                _uiState.update { it.copy(passwords = nextCreds) }
+            }
+            deadAiKeys.forEach { k ->
+                runCatching { AiProviderKind.valueOf(k) }.getOrNull()?.let { vault.clearAiKey(it) }
+            }
+            remote.aiKeys?.forEach { (k, v) ->
+                if (k !in deadAiKeys) {
+                    val kind = runCatching { AiProviderKind.valueOf(k) }.getOrNull()
+                    if (kind != null && !vault.hasAiKey(kind) && v.isNotBlank()) {
+                        vault.setAiKey(kind, v)
+                    }
+                }
+            }
+        }
+    }
+
+    fun cloudLockVault() {
+        unlockedCloudDek?.fill(0)
+        unlockedCloudDek = null
+        cloudSession = cloudSession?.copy(cachedDekB64 = null)
+        _uiState.update { it.copy(passwordsUnlocked = false, cloudSaveCodeReveal = null) }
+        persistCloudSession()
+        showToast("Vault locked")
+    }
+
+    fun cloudSignOut() {
+        unlockedCloudDek?.fill(0)
+        unlockedCloudDek = null
+        cloudSession = null
+        _uiState.update { it.copy(cloudSaveCodeReveal = null) }
+        persistCloudSession()
+        showToast("Signed out of Cloud Sync")
     }
 
     // ---- AI Assistant & Vault Keys ----
@@ -1330,6 +1877,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveAiApiKey(provider: AiProviderKind, rawKey: String) {
         vault.setAiKey(provider, rawKey)
+        dirtySeq += 1L
         val has = vault.hasAiKey(provider)
         _uiState.update {
             it.copy(
@@ -1341,6 +1889,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearAiApiKey(provider: AiProviderKind) {
         vault.clearAiKey(provider)
+        updateWorkspace { ws ->
+            ws.copy(tombstones = withTombstone(ws, "ai_key", provider.name))
+        }
         _uiState.update {
             it.copy(
                 keySaveStatus = it.keySaveStatus + (provider to false),

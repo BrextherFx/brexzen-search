@@ -68,8 +68,11 @@ object ShieldEngine {
 
     private fun hostMatches(host: String, domainSet: Set<String>): Boolean {
         if (host in domainSet) return true
-        for (entry in domainSet) {
-            if (host.endsWith(".$entry")) return true
+        var idx = host.indexOf('.')
+        while (idx in 0 until host.length - 1) {
+            val tail = host.substring(idx + 1)
+            if (tail in domainSet) return true
+            idx = host.indexOf('.', idx + 1)
         }
         return false
     }

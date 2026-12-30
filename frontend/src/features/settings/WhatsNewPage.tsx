@@ -9,8 +9,19 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>
-            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.50'}
+            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.51'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Cloud Profile Setup, Real-Time Sync &amp; Unslop Mobile Redesign (v1.0.51)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Redesigned Profile Setup &amp; Account Switcher with Email Login, Password, 6-digit Email OTP verification,
+            Cloud Security Questions, Holographic Member ID syncing, and automatic real-time multi-device sync across
+            Windows, Linux, and Android (History, Passwords Vault, AI Keys, Spaces, Pins, Open Tabs, Bookmarks &amp; Shield Rules) —
+            alongside major speed &amp; RAM optimizations (`Performance &amp; Memory Mode`), hardened CORS/CSP &amp; clipboard auto-clear,
+            and a clean <code>unslop</code> mobile browser redesign for Android.
+          </p>
         </div>
 
         <div className="card-section">

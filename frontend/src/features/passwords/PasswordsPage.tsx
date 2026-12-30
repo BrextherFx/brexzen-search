@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Eye, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Copy, Download, Eye, KeyRound, Lock, Plus, Trash2 } from 'lucide-react';
 import { UiButton, UiPageHeader } from '../../components/ui';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
@@ -30,14 +30,22 @@ export function PasswordsPage() {
         <UiPageHeader
           title="Passwords & Autofill Vault"
           count={snapshot.credentialsSummary.length}
-          subtitle="Encrypted locally with Windows DPAPI"
+          subtitle="Protected locally with Windows DPAPI · Clipboard auto-clears · Zero-knowledge Cloud Sync ready"
           actions={
-            <UiButton
-              onClick={() => postToHost({ type: 'export_passwords' })}
-              icon={<Download size={13} strokeWidth={1.6} />}
-            >
-              Export CSV
-            </UiButton>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <UiButton
+                onClick={() => postToHost({ type: 'cloud_lock_vault' })}
+                icon={<Lock size={13} strokeWidth={1.6} />}
+              >
+                Lock Vault
+              </UiButton>
+              <UiButton
+                onClick={() => postToHost({ type: 'export_passwords' })}
+                icon={<Download size={13} strokeWidth={1.6} />}
+              >
+                Export CSV
+              </UiButton>
+            </div>
           }
         />
 
@@ -103,6 +111,13 @@ export function PasswordsPage() {
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => postToHost({ type: 'copy_credential_password', id: c.id })}
+                      title="Copy password (auto-clears clipboard after 30s)"
+                    >
+                      <Copy size={12} /> Copy
+                    </button>
                     <button
                       className="btn btn-sm"
                       onClick={() => postToHost({ type: 'reveal_credential', id: c.id })}

@@ -120,6 +120,7 @@ export interface AppSettings {
 
   sleepIdleTabs: boolean;
   sleepPace: string;
+  performanceProfile?: 'balanced' | 'lowMemory' | 'maxSpeed';
   dimSleepingTabs: boolean;
   autoCloseTabsAfter: string;
   showTabShortcutNumbers: boolean;
@@ -155,6 +156,15 @@ export interface AppSettings {
   removeClickTrackers: boolean;
   sendGlobalPrivacyControl: boolean;
   tryHttpsFirst: boolean;
+  blockMixedContent?: boolean;
+  clipboardAutoClearSecs?: number;
+  cloudSyncEnabled?: boolean;
+  cloudSyncEndpoint?: string;
+  cloudSyncAuto?: boolean;
+  cloudSyncProfile?: boolean;
+  cloudSyncPasswords?: boolean;
+  cloudSyncSpacesBookmarks?: boolean;
+  cloudSyncHistoryRules?: boolean;
   allowSitesToAskNotifications: boolean;
   proxy: ProxySettingsValue;
 
@@ -177,6 +187,8 @@ export interface AppSettings {
   showHoveredLinkBubble: boolean;
   developerModeLocalSites: boolean;
   codingAgentsEnabled: boolean;
+  devtoolsDocked?: boolean;
+  devtoolsWidth?: number;
   mcpServerEnabled?: boolean;
   mcpPort?: number;
   mcpRequireAuth?: boolean;
@@ -550,6 +562,7 @@ export interface BrowserStateSnapshot {
   livePreviewDataUrl?: string | null;
   peekUrl?: string | null;
   peekTitle: string;
+  devtoolsTabs?: string[];
   modalOpen?: string | null;
   findBarOpen: boolean;
   findQuery: string;
@@ -569,6 +582,8 @@ export interface BrowserStateSnapshot {
   isFullscreen: boolean;
   isMaximized: boolean;
   syncStatus: { lastSynced?: string | null; lastError?: string | null; otherDevices: string[] };
+  cloudSync?: CloudSyncStatus;
+  cloudSaveCodeReveal?: string | null;
   recentTabOrder: string[];
   mcpRuntime?: {
     listeningPort?: number | null;
@@ -579,6 +594,38 @@ export interface BrowserStateSnapshot {
     executablePath?: string;
     os?: string;
   };
+}
+
+export interface ConnectedDeviceRecord {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  engine: string;
+  lastSeenUtc: string;
+}
+
+export interface CloudSyncStatus {
+  configured: boolean;
+  signedIn: boolean;
+  pendingConfirmation: boolean;
+  envelopeInitialized: boolean;
+  unlocked: boolean;
+  syncing: boolean;
+  email?: string | null;
+  endpoint: string;
+  revision: number;
+  keyId?: string | null;
+  lastSynced?: string | null;
+  lastError?: string | null;
+  lastDevice?: string | null;
+  hasSecurityQuestions?: boolean;
+  securityQuestions?: string[];
+  connectedDevices?: ConnectedDeviceRecord[];
+  effectiveEndpoint?: string;
+  hasCustomEndpoint?: boolean;
+  defaultEndpointConfigured?: boolean;
+  deviceId?: string;
+  deviceName?: string;
 }
 
 export interface OmniboxResult {

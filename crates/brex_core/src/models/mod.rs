@@ -309,6 +309,51 @@ pub enum FastPagesMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub enum PerformanceProfile {
+    #[default]
+    Balanced,
+    LowMemory,
+    MaxSpeed,
+}
+
+impl PerformanceProfile {
+    pub fn max_live_tabs(self) -> usize {
+        match self {
+            Self::LowMemory => 5,
+            Self::Balanced => 10,
+            Self::MaxSpeed => 20,
+        }
+    }
+
+    pub fn max_warm_hidden_tabs(self) -> usize {
+        match self {
+            Self::LowMemory => 0,
+            Self::Balanced => 2,
+            Self::MaxSpeed => 8,
+        }
+    }
+
+    pub fn deep_sleep_minutes(self, on_battery: bool) -> i64 {
+        match (self, on_battery) {
+            (Self::LowMemory, _) => 3,
+            (Self::Balanced, true) => 5,
+            (Self::Balanced, false) => 10,
+            (Self::MaxSpeed, true) => 12,
+            (Self::MaxSpeed, false) => 20,
+        }
+    }
+
+    pub fn renderer_process_limit(self) -> usize {
+        match self {
+            Self::LowMemory => 4,
+            Self::Balanced => 8,
+            Self::MaxSpeed => 14,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub enum SiteAccessMode {
     #[default]
     All,
@@ -786,6 +831,14 @@ pub enum DownloadState {
     Stalled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadControlAction {
+    Cancel,
+    Pause,
+    Resume,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadEntry {
@@ -1057,4 +1110,56 @@ pub struct FolderSyncBundle {
     pub pins: Vec<TabItem>,
     pub bookmarks: Option<BookmarkNode>,
     pub settings: Option<SharedSyncSettings>,
+}
+
+/// Encrypted payload synced end-to-end across Windows, Linux, and Android via AWS S3 + DynamoDB.
+/// All fields inside this struct are serialized and AES-256-GCM encrypted client-side before upload.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CloudSyncPayloadV1 {
+    pub schema_version: u32,
+    pub device_id: String,
+    pub device_name: String,
+    pub written_utc: DateTime<Utc>,
+    pub profiles: Option<Vec<Profile>>,
+    pub active_profile_id: Option<Uuid>,
+    pub contact_card: Option<UserContactCard>,
+    pub settings: Option<AppSettings>,
+    pub spaces: Option<Vec<Space>>,
+    pub pin_folders: Option<Vec<PinFolder>>,
+    pub tabs: Option<Vec<TabItem>>,
+    pub tab_groups: Option<Vec<TabGroup>>,
+    pub splits: Option<Vec<TabSplit>>,
+    pub split_presets: Option<Vec<SplitPreset>>,
+    pub bookmarks: Option<BookmarkNode>,
+    pub decks: Option<Vec<PresentationDeck>>,
+    pub meetings: Option<Vec<MeetingItem>>,
+    pub history: Option<Vec<HistoryVisit>>,
+    pub archive: Option<Vec<ArchivedTab>>,
+    pub veil_rules: Option<Vec<VeilRule>>,
+    pub site_styles: Option<Vec<SiteStyle>>,
+    pub site_permissions: Option<Vec<SitePermissionRecord>>,
+    pub credentials: Option<Vec<CredentialRecord>>,
+    pub ai_api_keys: Option<std::collections::HashMap<String, String>>,
+    pub proxy_password: Option<String>,
+    #[serde(default)]
+    pub tombstones: Vec<SyncTombstone>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTombstone {
+    pub kind: String,
+    pub key: String,
+    pub deleted_utc: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectedDeviceRecord {
+    pub device_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub engine: String,
+    pub last_seen_utc: String,
 }

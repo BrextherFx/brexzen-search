@@ -2,12 +2,15 @@ package com.brexther.brexsearch.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.brexther.brexsearch.model.AiProviderKind
 import com.brexther.brexsearch.model.PasswordCredential
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.security.KeyStore
 
 /**
  * Hardware-backed Android Keystore (AES-256-GCM) vault for AI provider keys and saved passwords.
@@ -15,22 +18,36 @@ import kotlinx.serialization.json.Json
 class VaultStorage(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    var isHardwareEncrypted: Boolean = true
+        private set
+
     private val prefs: SharedPreferences = createVaultPrefs(context.applicationContext)
 
     private fun createVaultPrefs(appContext: Context): SharedPreferences {
-        return runCatching {
+        fun openEncrypted(): SharedPreferences {
             val masterKey = MasterKey.Builder(appContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()
-            EncryptedSharedPreferences.create(
+            return EncryptedSharedPreferences.create(
                 appContext,
                 "brex_secure_vault",
                 masterKey,
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
-        }.getOrElse {
-            appContext.getSharedPreferences("brex_secure_vault_fallback", Context.MODE_PRIVATE)
+        }
+        return runCatching { openEncrypted() }.recoverCatching {
+            // Reset corrupted Keystore entry and recreate hardware-backed AES-256-GCM vault
+            runCatching {
+                val ks = KeyStore.getInstance("AndroidKeyStore")
+                ks.load(null)
+                ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+            appContext.deleteSharedPreferences("brex_secure_vault")
+            openEncrypted()
+        }.getOrElse { err ->
+            isHardwareEncrypted = false
+            throw IllegalStateException("Hardware-backed Android Keystore initialization failed", err)
         }
     }
 
@@ -66,5 +83,15 @@ class VaultStorage(context: Context) {
 
     fun savePasswords(items: List<PasswordCredential>) {
         prefs.edit().putString("vault_passwords_json", json.encodeToString(items)).apply()
+    }
+
+    fun getCloudSessionJson(): String? = prefs.getString("cloud_sync_session_json", null)
+
+    fun saveCloudSessionJson(raw: String?) {
+        if (raw.isNullOrBlank()) {
+            prefs.edit().remove("cloud_sync_session_json").apply()
+        } else {
+            prefs.edit().putString("cloud_sync_session_json", raw).apply()
+        }
     }
 }

@@ -154,11 +154,13 @@ wrap_resource_handler! {
                 }
                 let mut headers = CefStringMultimap::new();
                 headers.append("Cache-Control", "no-cache");
-                headers.append("Access-Control-Allow-Origin", "*");
+                headers.append("Access-Control-Allow-Origin", crate::app::BREX_SHELL_ORIGIN);
                 headers.append(
                     "Content-Security-Policy",
-                    "default-src 'self' brex:; script-src 'self' 'unsafe-inline' brex:; style-src 'self' 'unsafe-inline' brex:; img-src 'self' brex: data: blob: https:; font-src 'self' brex: data:; connect-src 'self' brex:",
+                    "default-src 'self' brex:; script-src 'self' brex:; style-src 'self' 'unsafe-inline' brex:; img-src 'self' brex: data: blob: https:; font-src 'self' brex: data:; connect-src 'self' brex:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none';",
                 );
+                headers.append("X-Content-Type-Options", "nosniff");
+                headers.append("Referrer-Policy", "no-referrer");
                 resp.set_header_map(Some(&mut headers));
             }
             if let Some(len) = response_length {

@@ -315,18 +315,12 @@ impl AppState {
             }
             "view.inspector" => {
                 if let Some(tid) = active_tab {
-                    self.emit(HostCommand::OpenDevTools {
-                        tab_id: tid,
-                        open_console: false,
-                    });
+                    self.open_or_toggle_devtools(tid, false, true);
                 }
             }
             "view.console" => {
                 if let Some(tid) = active_tab {
-                    self.emit(HostCommand::OpenDevTools {
-                        tab_id: tid,
-                        open_console: true,
-                    });
+                    self.open_or_toggle_devtools(tid, true, true);
                 }
             }
             "view.foldGroups" => {

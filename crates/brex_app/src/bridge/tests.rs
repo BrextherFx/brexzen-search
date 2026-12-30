@@ -1,4 +1,4 @@
-use brex_core::models::HomeThemeKind;
+use brex_core::models::{AiProviderKind, HomeThemeKind};
 
 use super::*;
 
@@ -1005,4 +1005,423 @@ use super::*;
 
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn docked_devtools_toggle_layout_popout_and_tab_cleanup() {
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+        let tab_id = app.open_or_navigate_tab("https://example.com", true, false, false, None);
+        app.handle_webview_message(
+            &json!({
+                "type": "set_layout_geometry",
+                "stage": { "x": 240, "y": 44, "width": 1200, "height": 800 },
+                "panes": {},
+                "cutouts": [],
+                "modalOpen": false
+            })
+            .to_string(),
+            None,
+        );
+        while rx.try_recv().is_ok() {}
+
+        // 1. Toggle docked DevTools ON
+        app.execute_command("view.inspector");
+        let mut saw_open = false;
+        let mut saw_layout_dt = false;
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                HostCommand::OpenDevTools {
+                    tab_id: tid,
+                    docked,
+                    dock_rect,
+                    ..
+                } if tid == tab_id => {
+                    assert!(docked);
+                    if cfg!(feature = "cef-engine") {
+                        assert!(dock_rect.is_some());
+                    } else {
+                        assert!(dock_rect.is_none());
+                    }
+                    saw_open = true;
+                }
+                HostCommand::UpdateLayout {
+                    devtools: Some((dt_tid, dt_rect)),
+                    ..
+                } if dt_tid == tab_id => {
+                    assert!(dt_rect.width >= 260 && dt_rect.height >= 200);
+                    saw_layout_dt = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_open);
+        if cfg!(feature = "cef-engine") {
+            assert!(saw_layout_dt);
+            assert!(app.inner.read().unwrap().devtools_tabs.contains(&tab_id));
+            let state_json = app.compute_state_json();
+            let dt_list = state_json["devtoolsTabs"].as_array().unwrap();
+            assert!(dt_list.iter().any(|v| v.as_str() == Some(&tab_id.to_string())));
+
+            // 2. Measured devtools DOM slot updates devtools_rect
+            app.handle_webview_message(
+                &json!({
+                    "type": "set_layout_geometry",
+                    "stage": { "x": 240, "y": 44, "width": 740, "height": 800 },
+                    "panes": {},
+                    "devtools": {
+                        "tabId": tab_id.to_string(),
+                        "rect": { "x": 988, "y": 72, "width": 452, "height": 772 }
+                    },
+                    "cutouts": [],
+                    "modalOpen": false
+                })
+                .to_string(),
+                None,
+            );
+            assert_eq!(
+                app.inner.read().unwrap().devtools_rect.map(|(id, r)| (id, r.width)),
+                Some((tab_id, 452))
+            );
+
+            // 3. Pop out updates devtoolsDocked=false, clears devtools_tabs, closes & reopens undocked
+            app.handle_webview_message(
+                &json!({
+                    "type": "set_devtools_docked",
+                    "docked": false,
+                    "tabId": tab_id.to_string()
+                })
+                .to_string(),
+                None,
+            );
+            assert!(!app.inner.read().unwrap().settings.devtools_docked);
+            assert!(!app.inner.read().unwrap().devtools_tabs.contains(&tab_id));
+            let mut saw_close = false;
+            let mut saw_reopen_popup = false;
+            while let Ok(cmd) = rx.try_recv() {
+                match cmd {
+                    HostCommand::CloseDevTools { tab_id: tid } if tid == tab_id => {
+                        saw_close = true;
+                    }
+                    HostCommand::OpenDevTools {
+                        tab_id: tid,
+                        docked: false,
+                        dock_rect: None,
+                        ..
+                    } if tid == tab_id => {
+                        saw_reopen_popup = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(saw_close && saw_reopen_popup);
+
+            // 4. Re-dock and verify close_tab cleans up devtools_tabs
+            app.handle_webview_message(
+                &json!({
+                    "type": "set_devtools_docked",
+                    "docked": true,
+                    "tabId": tab_id.to_string()
+                })
+                .to_string(),
+                None,
+            );
+            assert!(app.inner.read().unwrap().devtools_tabs.contains(&tab_id));
+            app.close_tab(tab_id);
+            assert!(!app.inner.read().unwrap().devtools_tabs.contains(&tab_id));
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn download_cancel_pause_resume_and_remove_emit_host_commands() {
+        use brex_core::models::{DownloadControlAction, DownloadEntry, DownloadState};
+
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+        while rx.try_recv().is_ok() {}
+
+        let dl_active = Uuid::new_v4();
+        let dl_paused_other = Uuid::new_v4();
+        let dl_done = Uuid::new_v4();
+        {
+            let mut g = app.inner.write().unwrap();
+            g.snapshot.downloads = vec![
+                DownloadEntry {
+                    id: dl_active,
+                    file_name: "large-iso.bin".into(),
+                    source_url: "https://example.com/large-iso.bin".into(),
+                    destination_path: dir.join("large-iso.bin").to_string_lossy().into_owned(),
+                    completed_bytes: 1024,
+                    total_bytes: 8192,
+                    state: DownloadState::Downloading,
+                    error_description: None,
+                    started_utc: Utc::now(),
+                    is_screenshot: false,
+                },
+                DownloadEntry {
+                    id: dl_paused_other,
+                    file_name: "other-paused.zip".into(),
+                    source_url: "https://example.com/other-paused.zip".into(),
+                    destination_path: dir.join("other-paused.zip").to_string_lossy().into_owned(),
+                    completed_bytes: 512,
+                    total_bytes: 4096,
+                    state: DownloadState::Paused,
+                    error_description: None,
+                    started_utc: Utc::now(),
+                    is_screenshot: false,
+                },
+                DownloadEntry {
+                    id: dl_done,
+                    file_name: "finished.pdf".into(),
+                    source_url: "https://example.com/finished.pdf".into(),
+                    destination_path: dir.join("finished.pdf").to_string_lossy().into_owned(),
+                    completed_bytes: 2048,
+                    total_bytes: 2048,
+                    state: DownloadState::Completed,
+                    error_description: None,
+                    started_utc: Utc::now(),
+                    is_screenshot: false,
+                },
+            ];
+        }
+
+        // 1. Pause active download
+        app.handle_webview_message(
+            &json!({ "type": "download_pause", "id": dl_active.to_string() }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let entry = g.snapshot.downloads.iter().find(|d| d.id == dl_active).unwrap();
+            assert_eq!(entry.state, DownloadState::Paused);
+        }
+        let mut saw_pause = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(
+                cmd,
+                HostCommand::ControlDownload {
+                    download_id,
+                    action: DownloadControlAction::Pause
+                } if download_id == dl_active
+            ) {
+                saw_pause = true;
+            }
+        }
+        assert!(saw_pause, "expected ControlDownload(Pause)");
+
+        // 2. Resume download
+        app.handle_webview_message(
+            &json!({ "type": "download_resume", "id": dl_active.to_string() }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let entry = g.snapshot.downloads.iter().find(|d| d.id == dl_active).unwrap();
+            assert_eq!(entry.state, DownloadState::Resuming);
+        }
+        let mut saw_resume = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(
+                cmd,
+                HostCommand::ControlDownload {
+                    download_id,
+                    action: DownloadControlAction::Resume
+                } if download_id == dl_active
+            ) {
+                saw_resume = true;
+            }
+        }
+        assert!(saw_resume, "expected ControlDownload(Resume)");
+
+        // 3. Cancel active/resuming download
+        app.handle_webview_message(
+            &json!({ "type": "download_cancel", "id": dl_active.to_string() }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let entry = g.snapshot.downloads.iter().find(|d| d.id == dl_active).unwrap();
+            assert_eq!(entry.state, DownloadState::Cancelled);
+        }
+        let mut saw_cancel = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(
+                cmd,
+                HostCommand::ControlDownload {
+                    download_id,
+                    action: DownloadControlAction::Cancel
+                } if download_id == dl_active
+            ) {
+                saw_cancel = true;
+            }
+        }
+        assert!(saw_cancel, "expected ControlDownload(Cancel)");
+
+        // 4. Clear finished removes Completed & Cancelled but keeps Paused/Downloading
+        app.handle_webview_message(&json!({ "type": "download_clear" }).to_string(), None);
+        {
+            let g = app.inner.read().unwrap();
+            let ids: Vec<Uuid> = g.snapshot.downloads.iter().map(|d| d.id).collect();
+            assert_eq!(ids, vec![dl_paused_other]);
+        }
+
+        // 5. Remove deletes the remaining download row
+        app.handle_webview_message(
+            &json!({ "type": "download_remove", "id": dl_paused_other.to_string() }).to_string(),
+            None,
+        );
+        assert!(app.inner.read().unwrap().snapshot.downloads.is_empty());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn performance_profile_and_media_state_coalescing() {
+        use brex_core::models::PerformanceProfile;
+
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+        while rx.try_recv().is_ok() {}
+
+        app.handle_webview_message(
+            &json!({
+                "type": "update_settings",
+                "patch": { "performanceProfile": "lowMemory" }
+            })
+            .to_string(),
+            None,
+        );
+        assert_eq!(
+            app.inner.read().unwrap().settings.performance_profile,
+            PerformanceProfile::LowMemory
+        );
+        let state = app.compute_state_json();
+        assert_eq!(state["settings"]["performanceProfile"], "lowMemory");
+
+        // Opening tab triggers debounced snapshot persistence, flushed cleanly via persist_all()
+        let tid = app.open_or_navigate_tab("https://example.org", true, false, false, None);
+        app.persist_all();
+        while rx.try_recv().is_ok() {}
+
+        // First media_state change -> SyncChromeUi emitted; duplicate unchanged media_state -> 0 SyncChromeUi
+        app.handle_page_webview_message(
+            &json!({ "type": "media_state", "playing": true }).to_string(),
+            tid,
+        );
+        let mut sync_count_1 = 0;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, HostCommand::SyncChromeUi) {
+                sync_count_1 += 1;
+            }
+        }
+        assert_eq!(sync_count_1, 1);
+
+        app.handle_page_webview_message(
+            &json!({ "type": "media_state", "playing": true }).to_string(),
+            tid,
+        );
+        let mut sync_count_2 = 0;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, HostCommand::SyncChromeUi) {
+                sync_count_2 += 1;
+            }
+        }
+        assert_eq!(sync_count_2, 0, "duplicate media_state must not spam SyncChromeUi");
+
+        let reloaded = ProfileDataManager::new(Some(dir.clone()));
+        assert_eq!(
+            reloaded.load_settings().performance_profile,
+            PerformanceProfile::LowMemory
+        );
+        let prof_id = app.inner.read().unwrap().active_profile_id;
+        let reloaded_snap = reloaded.load_profile_snapshot(prof_id);
+        assert!(reloaded_snap.tabs.iter().any(|t| t.url == "https://example.org/"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn password_https_guard_reveal_toggle_and_cloud_sync_bridge() {
+        let (app, dir) = temp_app();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        // 1. Plain HTTP remote tab must NOT save credentials
+        let http_tab = app.open_or_navigate_tab("http://insecure.example/login", true, false, false, None);
+        app.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == http_tab).unwrap().url =
+            "http://insecure.example/login".to_string();
+        app.handle_page_webview_message(
+            &json!({ "type": "credentials_submit", "host": "insecure.example", "username": "bob", "password": "pw1" }).to_string(),
+            http_tab,
+        );
+        assert!(app.vault.get_all_credentials().is_empty());
+
+        // 2. Private HTTPS tab must NOT save credentials
+        let priv_tab = app.open_or_navigate_tab("https://bank.example/login", true, true, false, None);
+        app.handle_page_webview_message(
+            &json!({ "type": "credentials_submit", "host": "bank.example", "username": "bob", "password": "pw1" }).to_string(),
+            priv_tab,
+        );
+        assert!(app.vault.get_all_credentials().is_empty());
+
+        // 3. Non-private HTTPS tab saves cleanly, and reveal_credential toggles on -> off
+        let sec_tab = app.open_or_navigate_tab("https://bank.example/login", true, false, false, None);
+        app.handle_page_webview_message(
+            &json!({ "type": "credentials_submit", "host": "bank.example", "username": "alice", "password": "strong-pw-99" }).to_string(),
+            sec_tab,
+        );
+        let creds = app.vault.get_all_credentials();
+        assert_eq!(creds.len(), 1);
+        let cred_id = creds[0].id;
+
+        {
+            let mut g = app.inner.write().unwrap();
+            g.settings.ask_windows_hello_before_filling = false;
+        }
+        app.handle_webview_message(
+            &json!({ "type": "reveal_credential", "id": cred_id.to_string() }).to_string(),
+            None,
+        );
+        assert_eq!(
+            app.inner.read().unwrap().revealed_credentials.get(&cred_id).map(String::as_str),
+            Some("strong-pw-99")
+        );
+        app.handle_webview_message(
+            &json!({ "type": "reveal_credential", "id": cred_id.to_string() }).to_string(),
+            None,
+        );
+        assert!(app.inner.read().unwrap().revealed_credentials.is_empty());
+
+        // 4. Local sync context captures Member ID + Credentials + Spaces cleanly
+        app.handle_webview_message(
+            &json!({
+                "type": "update_settings",
+                "patch": { "memberFirstName": "Alice", "cloudSyncEndpoint": "https://sync.example.com" }
+            })
+            .to_string(),
+            None,
+        );
+        let ctx = app.capture_local_sync_context();
+        assert_eq!(ctx.settings.member_first_name, "Alice");
+        assert_eq!(ctx.credentials.len(), 1);
+        let cloud_json = app.compute_state_json()["cloudSync"].clone();
+        assert_eq!(cloud_json["configured"], true);
+        assert_eq!(cloud_json["hasCustomEndpoint"], true);
+        assert_eq!(cloud_json["hasSecurityQuestions"], false);
+
+        // 5. Deleting a credential records a sync tombstone cleanly
+        app.handle_webview_message(
+            &json!({ "type": "delete_credential", "id": cred_id.to_string() }).to_string(),
+            None,
+        );
+        let ts = app.vault.get_tombstones();
+        assert!(ts.iter().any(|t| t.kind == "cred" && t.key == "bank.example|alice"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
 

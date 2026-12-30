@@ -89,6 +89,7 @@ fn main() {
         proxy_port: 0,
         hardware_acceleration: true,
         enable_sandbox: false,
+        performance_profile: Default::default(),
         assets: assets.clone(),
         event_tx: ev_tx.clone(),
         wake_ui: Arc::clone(&wake_fn),
@@ -200,6 +201,7 @@ fn main() {
                             }],
                             peek: None,
                             side_panel: None,
+                            devtools: None,
                             modal_hides_tabs: false,
                             cutouts: vec![],
                         });

@@ -8,8 +8,9 @@ interface ArcProgressBarProps {
 
 export function ArcProgressBar({ completedBytes, totalBytes, state }: ArcProgressBarProps) {
   const done = state === 'completed';
-  const active = state === 'downloading' || state === 'resuming';
-  if (!done && !active) return null;
+  const paused = state === 'paused' || state === 'pausing';
+  const active = state === 'downloading' || state === 'resuming' || state === 'stalled';
+  if (!done && !active && !paused) return null;
 
   const pct = done
     ? 100
@@ -23,7 +24,7 @@ export function ArcProgressBar({ completedBytes, totalBytes, state }: ArcProgres
         className="arc-progress-fill"
         style={{
           width: `${pct}%`,
-          background: done ? 'var(--success)' : 'var(--accent)',
+          background: done ? 'var(--success)' : paused ? 'var(--warn)' : 'var(--accent)',
         }}
       />
     </div>

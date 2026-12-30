@@ -17,6 +17,11 @@ use windows::Win32::Graphics::Gdi::{
     RDW_INVALIDATE, RDW_UPDATENOW,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation, SetProcessWorkingSetSize,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE,
+};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
@@ -27,7 +32,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     GetSystemMetrics, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed,
     KillTimer, LoadCursorW, LoadIconW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow,
     TranslateMessage, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, GWL_STYLE, HICON, HTBOTTOM,
     HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HWND_NOTOPMOST, HWND_TOP,
     HWND_TOPMOST, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON,
@@ -90,12 +96,39 @@ pub fn schedule_restore_settle(hwnd: HWND) {
 struct WindowUserData {
     handler: EventHandler,
     is_popup: bool,
+    cef_pump: bool,
     borderless_frame: bool,
     is_fullscreen: bool,
     is_minimized: bool,
     needs_activate_settle: bool,
     saved_placement: WINDOWPLACEMENT,
     saved_style: u32,
+}
+
+/// Toggles Windows 11 Efficiency Mode (EcoQoS) on the current process and trims
+/// idle pageable working set pages when the main browser window minimizes.
+pub fn set_process_efficiency_mode(enable: bool) {
+    unsafe {
+        let proc_handle = GetCurrentProcess();
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: if enable {
+                PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            } else {
+                0
+            },
+        };
+        let _ = SetProcessInformation(
+            proc_handle,
+            ProcessPowerThrottling,
+            &state as *const PROCESS_POWER_THROTTLING_STATE as *const c_void,
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        );
+        if enable {
+            let _ = SetProcessWorkingSetSize(proc_handle, usize::MAX, usize::MAX);
+        }
+    }
 }
 
 fn load_app_icon(res_mod: HINSTANCE, fallback_mod: HINSTANCE, small: bool) -> HICON {
@@ -166,6 +199,15 @@ pub fn create_main_window(
     saved_rect: Option<(i32, i32, i32, i32, bool)>,
     handler: EventHandler,
 ) -> anyhow::Result<HWND> {
+    create_main_window_with_options(title, saved_rect, true, handler)
+}
+
+pub fn create_main_window_with_options(
+    title: &str,
+    saved_rect: Option<(i32, i32, i32, i32, bool)>,
+    cef_pump: bool,
+    handler: EventHandler,
+) -> anyhow::Result<HWND> {
     let hinstance = unsafe { GetModuleHandleW(None)? };
     let hinst: HINSTANCE = hinstance.into();
     let res_module: HINSTANCE = unsafe {
@@ -199,6 +241,7 @@ pub fn create_main_window(
     let mut ud = Box::new(WindowUserData {
         handler,
         is_popup: false,
+        cef_pump,
         borderless_frame: true,
         is_fullscreen: false,
         is_minimized: false,
@@ -232,7 +275,9 @@ pub fn create_main_window(
 
     unsafe {
         let _ = SetTimer(Some(hwnd), TIMER_LIFECYCLE, 60_000, None);
-        let _ = SetTimer(Some(hwnd), TIMER_CEF_PUMP, 15, None);
+        if cef_pump {
+            let _ = SetTimer(Some(hwnd), TIMER_CEF_PUMP, 20, None);
+        }
         let _ = ShowWindow(hwnd, if start_max { SW_MAXIMIZE } else { SW_SHOW });
         let _ = SetWindowPos(
             hwnd,
@@ -306,6 +351,7 @@ pub fn create_popup_window(
     let mut ud = Box::new(WindowUserData {
         handler,
         is_popup: true,
+        cef_pump: false,
         borderless_frame: borderless,
         is_fullscreen: false,
         is_minimized: false,
@@ -341,6 +387,81 @@ pub fn create_popup_window(
         let _ = SetForegroundWindow(hwnd);
     }
     Ok(hwnd)
+}
+
+/// Styles and positions an owned/popup DevTools HWND to match the main Brexzen window theme and icon.
+pub fn style_devtools_popup(hwnd: HWND, main_hwnd: HWND, look: AppearanceLook) {
+    if hwnd.0.is_null() {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowTextW(hwnd, w!("Brexzen Search DevTools"));
+    }
+    let hinstance = unsafe { GetModuleHandleW(None) }.ok();
+    if let Some(hinst_mod) = hinstance {
+        let hinst: HINSTANCE = hinst_mod.into();
+        let res_mod: HINSTANCE = unsafe {
+            GetModuleHandleW(w!("BrexzenSearch.dll"))
+                .map(|m| m.into())
+                .unwrap_or(hinst)
+        };
+        let big_icon = load_app_icon(res_mod, hinst, false);
+        let small_icon = load_app_icon(res_mod, hinst, true);
+        apply_window_icons(hwnd, big_icon, small_icon);
+    }
+
+    let dark: i32 = i32::from(brex_win::system::is_look_dark(look));
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const i32 as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let corner = DWM_WINDOW_CORNER_PREFERENCE(2); // DWMWCP_ROUND
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+
+        let mon = if !main_hwnd.0.is_null() {
+            MonitorFromWindow(main_hwnd, MONITOR_DEFAULTTONEAREST)
+        } else {
+            MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY)
+        };
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let work = mi.rcWork;
+            let work_w = (work.right - work.left).max(640);
+            let work_h = (work.bottom - work.top).max(480);
+            let mut mr = RECT::default();
+            let has_main = !main_hwnd.0.is_null() && GetWindowRect(main_hwnd, &mut mr).is_ok();
+            let (base_r, base_t, base_w, base_h) = if has_main {
+                (mr.right, mr.top, (mr.right - mr.left).max(960), (mr.bottom - mr.top).max(640))
+            } else {
+                (work.right, work.top, work_w, work_h)
+            };
+            let dw = (base_w / 2).clamp(620, (work_w - 48).min(960));
+            let dh = (base_h - 80).clamp(520, (work_h - 48).min(960));
+            let dx = (base_r - dw - 24).clamp(work.left + 16, (work.right - dw).max(work.left));
+            let dy = (base_t + 52).clamp(work.top + 16, (work.bottom - dh).max(work.top));
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                dx,
+                dy,
+                dw,
+                dh,
+                SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            );
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
 }
 
 pub fn apply_dwm_appearance(
@@ -702,7 +823,11 @@ unsafe extern "system" fn main_wnd_proc(
             if wparam.0 == 1 {
                 ud.is_minimized = true;
                 ud.needs_activate_settle = true;
+                if ud.cef_pump {
+                    let _ = SetTimer(Some(hwnd), TIMER_CEF_PUMP, 250, None);
+                }
                 if !ud.is_popup {
+                    set_process_efficiency_mode(true);
                     (ud.handler)(WindowEvent::Minimized);
                 }
             } else {
@@ -719,6 +844,10 @@ unsafe extern "system" fn main_wnd_proc(
                     let maximized = IsZoomed(hwnd).as_bool();
                     if was_min {
                         ud.needs_activate_settle = false;
+                        if ud.cef_pump {
+                            let _ = SetTimer(Some(hwnd), TIMER_CEF_PUMP, 20, None);
+                        }
+                        set_process_efficiency_mode(false);
                         (ud.handler)(WindowEvent::Restored {
                             width: w,
                             height: h,
@@ -746,6 +875,10 @@ unsafe extern "system" fn main_wnd_proc(
                     let was_min = std::mem::replace(&mut ud.is_minimized, false);
                     let need_settle = std::mem::replace(&mut ud.needs_activate_settle, false);
                     if was_min {
+                        if ud.cef_pump {
+                            let _ = SetTimer(Some(hwnd), TIMER_CEF_PUMP, 20, None);
+                        }
+                        set_process_efficiency_mode(false);
                         let (w, h) = get_client_size(hwnd);
                         if w >= 180 && h >= 80 {
                             let maximized = IsZoomed(hwnd).as_bool();
@@ -773,6 +906,10 @@ unsafe extern "system" fn main_wnd_proc(
                 if !IsIconic(hwnd).as_bool() {
                     ud.is_minimized = false;
                     ud.needs_activate_settle = false;
+                    if ud.cef_pump {
+                        let _ = SetTimer(Some(hwnd), TIMER_CEF_PUMP, 20, None);
+                    }
+                    set_process_efficiency_mode(false);
                     // Recompute WM_NCCALCSIZE against the finalized onscreen window rect and bring to front.
                     let _ = SetWindowPos(
                         hwnd,

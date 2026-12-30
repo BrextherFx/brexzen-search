@@ -75,6 +75,8 @@ impl ChromiumHost {
             is_shutting_down: Arc::new(AtomicBool::new(false)),
             pending_destroy_hwnds: Arc::new(Mutex::new(Vec::new())),
             cancelled_roles: Arc::new(Mutex::new(HashSet::new())),
+            docked_devtools_ids: Arc::new(Mutex::new(HashSet::new())),
+            pending_download_actions: Arc::new(Mutex::new(HashMap::new())),
         };
         let _ = std::fs::create_dir_all(&root_data_dir);
         let clean_root = root_data_dir
@@ -570,11 +572,16 @@ impl ChromiumHost {
             }
             EngineCommand::CloseTab { tab_id } | EngineCommand::SuspendTab { tab_id } => {
                 let role = BrowserRole::Tab(tab_id);
+                let dt_role = BrowserRole::DevTools(tab_id);
                 self.created_roles.remove(&role);
                 self.last_rgn.remove(&role);
                 self.last_pane_rect.remove(&role);
                 self.visible_roles.remove(&role);
                 self.hidden_roles.remove(&role);
+                self.last_rgn.remove(&dt_role);
+                self.last_pane_rect.remove(&dt_role);
+                self.visible_roles.remove(&dt_role);
+                self.hidden_roles.remove(&dt_role);
                 if let Some(b) = self.browser_for(role) {
                     if let Some(hwnd) = Self::child_hwnd(&b) {
                         unsafe {
@@ -582,6 +589,9 @@ impl ChromiumHost {
                         }
                     }
                     if let Some(h) = b.host() {
+                        if h.has_dev_tools() != 0 {
+                            h.close_dev_tools();
+                        }
                         h.close_browser(1);
                     }
                 } else {
@@ -726,32 +736,96 @@ impl ChromiumHost {
                 tab_id,
                 inspect_x,
                 inspect_y,
+                docked,
+                dock_rect,
             } => {
                 if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
                     if let Some(h) = b.host() {
-                        let mut mr = RECT::default();
-                        unsafe {
-                            let _ = GetWindowRect(self.hwnd_main, &mut mr);
+                        let dt_role = BrowserRole::DevTools(tab_id);
+                        if h.has_dev_tools() != 0 && inspect_x.is_none() && inspect_y.is_none() {
+                            if let Some(dt_browser) = self.browser_for(dt_role) {
+                                if let Some(dt_hwnd) = Self::child_hwnd(&dt_browser) {
+                                    let already_docked = crate::client::is_child_hwnd(dt_hwnd.0 as isize);
+                                    if !already_docked && !docked {
+                                        unsafe {
+                                            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                                dt_hwnd,
+                                                windows::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                                            );
+                                            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(dt_hwnd);
+                                        }
+                                        return;
+                                    } else if already_docked && docked {
+                                        if let Some(r) = dock_rect {
+                                            let dpi = unsafe { GetDpiForWindow(self.hwnd_main) };
+                                            let dpi_scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+                                            let card_r = (10.0 * dpi_scale).round() as i32;
+                                            self.sync_child_pane(
+                                                dt_role,
+                                                &dt_browser,
+                                                dt_hwnd,
+                                                Some(r),
+                                                card_r,
+                                                &[],
+                                            );
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
                         }
-                        let main_w = (mr.right - mr.left).max(960);
-                        let main_h = (mr.bottom - mr.top).max(640);
-                        let dw = (main_w / 2).clamp(560, 880);
-                        let dh = (main_h - 86).clamp(480, 920);
-                        let dx = (mr.right - dw - 24).max(mr.left + 80);
-                        let dy = mr.top + 52;
-                        let parent_handle: cef::sys::cef_window_handle_t =
-                            unsafe { std::mem::transmute(self.hwnd_main.0) };
-                        let mut wi =
-                            WindowInfo::default().set_as_popup(parent_handle, "Brexzen Search DevTools");
-                        wi.bounds = Rect {
-                            x: dx,
-                            y: dy,
-                            width: dw,
-                            height: dh,
+                        self.last_rgn.remove(&dt_role);
+                        self.last_pane_rect.remove(&dt_role);
+                        self.visible_roles.remove(&dt_role);
+                        self.hidden_roles.remove(&dt_role);
+                        let mut wi = if docked {
+                            let (cw, ch) = self.client_rect();
+                            let fallback_w = (cw / 3).clamp(320, 620);
+                            let r = dock_rect.unwrap_or(RectBounds {
+                                x: (cw - fallback_w).max(240),
+                                y: 44,
+                                width: fallback_w,
+                                height: (ch - 44).max(240),
+                            });
+                            let parent_handle: cef::sys::cef_window_handle_t =
+                                unsafe { std::mem::transmute(self.hwnd_main.0) };
+                            let cef_rect = Rect {
+                                x: r.x,
+                                y: r.y,
+                                width: r.width.max(120),
+                                height: r.height.max(120),
+                            };
+                            WindowInfo::default().set_as_child(parent_handle, &cef_rect)
+                        } else {
+                            let mut mr = RECT::default();
+                            unsafe {
+                                let _ = GetWindowRect(self.hwnd_main, &mut mr);
+                            }
+                            let main_w = (mr.right - mr.left).max(960);
+                            let main_h = (mr.bottom - mr.top).max(640);
+                            let dw = (main_w / 2).clamp(560, 920);
+                            let dh = (main_h - 86).clamp(480, 920);
+                            let dx = (mr.right - dw - 24).max(mr.left + 80);
+                            let dy = mr.top + 52;
+                            let no_parent: cef::sys::cef_window_handle_t = unsafe { std::mem::zeroed() };
+                            let mut popup_wi = WindowInfo::default()
+                                .set_as_popup(no_parent, "Brexzen Search DevTools");
+                            popup_wi.bounds = Rect {
+                                x: dx,
+                                y: dy,
+                                width: dw,
+                                height: dh,
+                            };
+                            popup_wi
                         };
-                        let mut bs = BrowserSettings::default();
+                        // Must match Alloy runtime style; DEFAULT triggers Chrome Views child parenting at (0,0).
+                        wi.runtime_style = RuntimeStyle::ALLOY;
+                        let mut bs = BrowserSettings {
+                            size: std::mem::size_of::<cef::sys::_cef_browser_settings_t>(),
+                            ..Default::default()
+                        };
                         let mut client = BrexCefClient::new(
-                            BrowserRole::Popup(self.hwnd_main.0 as isize),
+                            dt_role,
                             self.client_state.clone(),
                         );
                         let pt = cef::Point {
@@ -759,6 +833,24 @@ impl ChromiumHost {
                             y: inspect_y.unwrap_or(0),
                         };
                         h.show_dev_tools(Some(&wi), Some(&mut client), Some(&mut bs), Some(&pt));
+                    }
+                }
+            }
+            EngineCommand::CloseDevTools { tab_id } => {
+                let dt_role = BrowserRole::DevTools(tab_id);
+                self.last_rgn.remove(&dt_role);
+                self.last_pane_rect.remove(&dt_role);
+                self.visible_roles.remove(&dt_role);
+                self.hidden_roles.remove(&dt_role);
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        if h.has_dev_tools() != 0 {
+                            h.close_dev_tools();
+                        }
+                    }
+                } else if let Some(dt_b) = self.browser_for(dt_role) {
+                    if let Some(dt_h) = dt_b.host() {
+                        dt_h.close_browser(1);
                     }
                 }
             }
@@ -803,10 +895,11 @@ impl ChromiumHost {
                 panes,
                 peek,
                 side_panel,
+                devtools,
                 modal_hides_tabs,
                 cutouts,
             } => {
-                self.apply_layout(panes, peek, side_panel, modal_hides_tabs, &cutouts);
+                self.apply_layout(panes, peek, side_panel, devtools, modal_hides_tabs, &cutouts);
             }
             EngineCommand::CaptureTabPreview { tab_id } => {
                 let role = if tab_id.is_nil() {
@@ -840,6 +933,12 @@ impl ChromiumHost {
                     }
                 }
             }
+            EngineCommand::ControlDownload {
+                download_id,
+                action,
+            } => {
+                crate::client::apply_download_control(&self.client_state, download_id, action);
+            }
             EngineCommand::CaptureFullScreenshot { .. }
             | EngineCommand::ApplyAppearance { .. }
             | EngineCommand::OpenAuxiliaryWindow { .. }
@@ -854,6 +953,7 @@ impl ChromiumHost {
         panes: Vec<PaneLayoutSpec>,
         peek: Option<(String, RectBounds)>,
         side_panel: Option<(String, RectBounds)>,
+        devtools: Option<(Uuid, RectBounds)>,
         modal_hides_tabs: bool,
         cutouts: &[RectBounds],
     ) {
@@ -879,6 +979,9 @@ impl ChromiumHost {
                 .iter()
                 .map(|(&tid, &r)| (BrowserRole::Tab(tid), r))
                 .collect();
+            if let Some((dt_tid, dt_rect)) = devtools {
+                self.last_active_panes.push((BrowserRole::DevTools(dt_tid), dt_rect));
+            }
         }
 
         let roles_and_browsers: Vec<(BrowserRole, Browser)> = self
@@ -891,87 +994,118 @@ impl ChromiumHost {
             .collect();
 
         for (role, browser) in roles_and_browsers {
-            let BrowserRole::Tab(tid) = role else { continue; };
             let Some(hwnd) = Self::child_hwnd(&browser) else { continue; };
-            if !modal_hides_tabs {
-                if let Some(&rect) = pane_map.get(&tid) {
-                    let wp = rect.width.max(1);
-                    let hp = rect.height.max(1);
-                    let norm_rect = RectBounds {
-                        x: rect.x,
-                        y: rect.y,
-                        width: wp,
-                        height: hp,
+            match role {
+                BrowserRole::Tab(tid) => {
+                    let target = if modal_hides_tabs {
+                        None
+                    } else {
+                        pane_map.get(&tid).copied()
                     };
-                    let was_visible = self.visible_roles.contains(&role);
-                    let rect_changed = self.last_pane_rect.get(&role) != Some(&norm_rect);
-                    let holes: Vec<[i32; 4]> = cutouts
-                        .iter()
-                        .filter_map(|c| {
-                            let l = (c.x - rect.x).max(0);
-                            let t = (c.y - rect.y).max(0);
-                            let r = (c.x + c.width - rect.x).min(wp);
-                            let b = (c.y + c.height - rect.y).min(hp);
-                            if r > l && b > t {
-                                Some([l, t, r, b])
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    unsafe {
-                        if rect_changed || !was_visible {
-                            let (z_after, flags) = if was_visible {
-                                (None, SWP_NOACTIVATE | SWP_NOZORDER)
-                            } else {
-                                (Some(HWND_TOP), SWP_NOACTIVATE)
-                            };
-                            let _ = SetWindowPos(
-                                hwnd,
-                                z_after,
-                                rect.x,
-                                rect.y,
-                                wp,
-                                hp,
-                                flags,
-                            );
-                            self.last_pane_rect.insert(role, norm_rect);
-                        }
-                        let key = (wp, hp, card_r, holes.clone());
-                        if self.last_rgn.get(&role) != Some(&key) {
-                            Self::apply_card_rgn(hwnd, wp, hp, card_r, &holes);
-                            self.last_rgn.insert(role, key);
-                        }
-                        if !was_visible {
-                            let _ = ShowWindow(hwnd, SW_SHOWNA);
-                            self.visible_roles.insert(role);
-                            self.hidden_roles.remove(&role);
-                        }
+                    self.sync_child_pane(role, &browser, hwnd, target, card_r, cutouts);
+                }
+                BrowserRole::DevTools(tid) => {
+                    // Never hide or resize undocked standalone DevTools popups during shell layout passes.
+                    if !crate::client::is_child_hwnd(hwnd.0 as isize) {
+                        continue;
                     }
-                    if let Some(host) = browser.host() {
-                        if !was_visible {
-                            host.was_hidden(0);
-                        }
-                        if rect_changed || !was_visible {
-                            host.was_resized();
-                        }
-                    }
-                    continue;
+                    let target = if modal_hides_tabs {
+                        None
+                    } else {
+                        devtools.and_then(|(dt_id, r)| if dt_id == tid { Some(r) } else { None })
+                    };
+                    self.sync_child_pane(role, &browser, hwnd, target, card_r, cutouts);
                 }
-            }
-            self.visible_roles.remove(&role);
-            if self.hidden_roles.insert(role) {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
-                if let Some(host) = browser.host() {
-                    host.was_hidden(1);
-                }
+                _ => continue,
             }
         }
 
         self.sync_aux_browser(BrowserRole::Peek, peek, (12.0 * dpi_scale).round() as i32);
         self.sync_aux_browser(BrowserRole::SidePanel, side_panel, card_r);
+    }
+
+    fn sync_child_pane(
+        &mut self,
+        role: BrowserRole,
+        browser: &Browser,
+        hwnd: HWND,
+        target: Option<RectBounds>,
+        card_r: i32,
+        cutouts: &[RectBounds],
+    ) {
+        if let Some(rect) = target {
+            let wp = rect.width.max(1);
+            let hp = rect.height.max(1);
+            let norm_rect = RectBounds {
+                x: rect.x,
+                y: rect.y,
+                width: wp,
+                height: hp,
+            };
+            let was_visible = self.visible_roles.contains(&role);
+            let rect_changed = self.last_pane_rect.get(&role) != Some(&norm_rect);
+            let holes: Vec<[i32; 4]> = cutouts
+                .iter()
+                .filter_map(|c| {
+                    let l = (c.x - rect.x).max(0);
+                    let t = (c.y - rect.y).max(0);
+                    let r = (c.x + c.width - rect.x).min(wp);
+                    let b = (c.y + c.height - rect.y).min(hp);
+                    if r > l && b > t {
+                        Some([l, t, r, b])
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            unsafe {
+                if rect_changed || !was_visible {
+                    let (z_after, flags) = if was_visible {
+                        (None, SWP_NOACTIVATE | SWP_NOZORDER)
+                    } else {
+                        (Some(HWND_TOP), SWP_NOACTIVATE)
+                    };
+                    let _ = SetWindowPos(
+                        hwnd,
+                        z_after,
+                        rect.x,
+                        rect.y,
+                        wp,
+                        hp,
+                        flags,
+                    );
+                    self.last_pane_rect.insert(role, norm_rect);
+                }
+                let key = (wp, hp, card_r, holes.clone());
+                if self.last_rgn.get(&role) != Some(&key) {
+                    Self::apply_card_rgn(hwnd, wp, hp, card_r, &holes);
+                    self.last_rgn.insert(role, key);
+                }
+                if !was_visible {
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+                    self.visible_roles.insert(role);
+                    self.hidden_roles.remove(&role);
+                }
+            }
+            if let Some(host) = browser.host() {
+                if !was_visible {
+                    host.was_hidden(0);
+                }
+                if rect_changed || !was_visible {
+                    host.was_resized();
+                }
+            }
+            return;
+        }
+        self.visible_roles.remove(&role);
+        if self.hidden_roles.insert(role) {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            if let Some(host) = browser.host() {
+                host.was_hidden(1);
+            }
+        }
     }
 
     fn sync_aux_browser(

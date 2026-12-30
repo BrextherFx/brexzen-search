@@ -6,7 +6,7 @@
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use brex_core::models::{AppearanceLook, GlassStyle};
+use brex_core::models::{AppearanceLook, DownloadControlAction, GlassStyle};
 use brex_core::search::OmniboxSuggestion;
 use brex_ipc::{EngineCommand, PaneLayoutSpec, RectBounds, WindowControlAction};
 
@@ -94,12 +94,25 @@ pub trait BrowserEngine: Send + Sync {
         self.send(EngineCommand::ExecuteScript { tab_id, script });
     }
 
-    fn open_devtools(&self, tab_id: Uuid, inspect_x: Option<i32>, inspect_y: Option<i32>) {
+    fn open_devtools(
+        &self,
+        tab_id: Uuid,
+        inspect_x: Option<i32>,
+        inspect_y: Option<i32>,
+        docked: bool,
+        dock_rect: Option<RectBounds>,
+    ) {
         self.send(EngineCommand::OpenDevTools {
             tab_id,
             inspect_x,
             inspect_y,
+            docked,
+            dock_rect,
         });
+    }
+
+    fn close_devtools(&self, tab_id: Uuid) {
+        self.send(EngineCommand::CloseDevTools { tab_id });
     }
 
     fn print_tab(&self, tab_id: Uuid) {
@@ -123,6 +136,7 @@ pub trait BrowserEngine: Send + Sync {
         panes: Vec<PaneLayoutSpec>,
         peek: Option<(String, RectBounds)>,
         side_panel: Option<(String, RectBounds)>,
+        devtools: Option<(Uuid, RectBounds)>,
         modal_hides_tabs: bool,
         cutouts: Vec<RectBounds>,
     ) {
@@ -130,6 +144,7 @@ pub trait BrowserEngine: Send + Sync {
             panes,
             peek,
             side_panel,
+            devtools,
             modal_hides_tabs,
             cutouts,
         });
@@ -141,6 +156,10 @@ pub trait BrowserEngine: Send + Sync {
             glass_enabled,
             glass_style,
         });
+    }
+
+    fn control_download(&self, download_id: Uuid, action: DownloadControlAction) {
+        self.send(EngineCommand::ControlDownload { download_id, action });
     }
 
     fn window_action(&self, action: WindowControlAction) {

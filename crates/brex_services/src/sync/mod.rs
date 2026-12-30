@@ -7,6 +7,9 @@ use brex_data::stores::AtomicJsonStore;
 use chrono::{DateTime, Utc};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
+pub mod cloud;
+pub use cloud::*;
+
 pub struct FolderSyncService {
     device_id: String,
     device_name: String,
@@ -222,7 +225,7 @@ impl FolderSyncService {
         changed
     }
 
-    fn merge_bookmark_children(target: &mut BookmarkNode, incoming: &BookmarkNode) -> bool {
+    pub(crate) fn merge_bookmark_children(target: &mut BookmarkNode, incoming: &BookmarkNode) -> bool {
         let mut changed = false;
         for child in &incoming.children {
             if child.is_folder() {

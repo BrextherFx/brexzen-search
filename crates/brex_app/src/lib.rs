@@ -96,6 +96,9 @@ pub extern "system" fn RunWinMain(
 ) -> i32 {
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let assets = SharedAssetRegistry::new(Arc::new(DefaultShellAssets));
+    let perf_profile = Arc::new(std::sync::RwLock::new(
+        brex_core::models::PerformanceProfile::Balanced,
+    ));
     let wake_slot: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> = Arc::new(Mutex::new(None));
     let wake_proxy = {
         let slot = Arc::clone(&wake_slot);
@@ -112,6 +115,7 @@ pub extern "system" fn RunWinMain(
         proxy_port: 0,
         hardware_acceleration: true,
         enable_sandbox: !sandbox_info.is_null(),
+        performance_profile: Arc::clone(&perf_profile),
         assets: assets.clone(),
         event_tx: ev_tx.clone(),
         wake_ui: Arc::clone(&wake_proxy) as Arc<dyn Fn() + Send + Sync>,
@@ -160,14 +164,18 @@ pub extern "system" fn RunWinMain(
         .map(std::path::PathBuf::from);
     let app = AppState::initialize(smoke_data_dir);
     app.apply_cli_mcp_flags(&cli_args);
+    *perf_profile.write().unwrap() = app.inner.read().unwrap().settings.performance_profile;
     assets.set_provider(Arc::new(BrexShellAssetProvider {
         app: Arc::clone(&app),
     }));
 
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = ProtocolRegistrationService::ensure_user_capabilities_registered(
-            &exe.to_string_lossy(),
-        );
+    if !has_smoke {
+        if let Ok(exe) = std::env::current_exe() {
+            let exe_str = exe.to_string_lossy().into_owned();
+            tokio::spawn(async move {
+                let _ = ProtocolRegistrationService::ensure_user_capabilities_registered(&exe_str);
+            });
+        }
     }
     for arg in &cli_args {
         if !arg.starts_with("--") && !arg.trim().is_empty() {
@@ -175,8 +183,9 @@ pub extern "system" fn RunWinMain(
         }
     }
 
-    // Startup & 4-hour background release update check
+    // Startup & 4-hour background release update check + Real-time Cloud Sync daemon
     if !has_smoke {
+        app.start_auto_cloud_sync_loop("cef");
         let app_boot_upd = Arc::clone(&app);
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;
@@ -191,7 +200,7 @@ pub extern "system" fn RunWinMain(
     }
 
     let cef_data_dir = app.data_manager.root_path.join("CefData");
-    ensure_app_dir_sandbox_acl(&cef_data_dir);
+    ensure_app_dir_sandbox_acl(&cef_data_dir, &app.data_manager.root_path);
 
     let cli_debug_port = cli_args
         .iter()
@@ -643,42 +652,68 @@ pub extern "system" fn RunWinMain(
     0
 }
 
-fn ensure_app_dir_sandbox_acl(cef_data_dir: &std::path::Path) {
+fn ensure_app_dir_sandbox_acl(cef_data_dir: &std::path::Path, data_root: &std::path::Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let _ = std::fs::create_dir_all(data_root);
+    let _ = std::fs::create_dir_all(cef_data_dir);
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(app_dir) = exe.parent() {
-            if let Ok(acl_out) = std::process::Command::new("icacls")
-                .arg(&exe)
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-            {
-                let text = String::from_utf8_lossy(&acl_out.stdout);
-                let has_app_pkg = text.contains("ALL APPLICATION PACKAGES:");
-                let has_lpac = text.contains("ALL RESTRICTED APPLICATION PACKAGES:");
-                if !has_app_pkg || !has_lpac {
-                    let _ = std::process::Command::new("icacls")
-                        .arg(app_dir)
-                        .args([
-                            "/grant",
-                            "*S-1-15-2-1:(OI)(CI)(RX)",
-                            "/grant",
-                            "*S-1-15-2-2:(OI)(CI)(RX)",
-                            "/grant",
-                            "*S-1-5-32-545:(OI)(CI)(RX)",
-                            "/T",
-                            "/Q",
-                        ])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .status();
+            let sig = std::fs::metadata(&exe)
+                .ok()
+                .map(|m| {
+                    let secs = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    format!("{}|{}|{}", exe.display(), m.len(), secs)
+                })
+                .unwrap_or_else(|| exe.to_string_lossy().into_owned());
+            let global_stamp = std::env::temp_dir().join("brexsearch_bin_acl_v1.stamp");
+            let bin_stamp_ok = std::fs::read_to_string(&global_stamp)
+                .map(|s| s == sig)
+                .unwrap_or(false);
+            if !bin_stamp_ok {
+                if let Ok(acl_out) = std::process::Command::new("icacls")
+                    .arg(&exe)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                {
+                    let text = String::from_utf8_lossy(&acl_out.stdout);
+                    let has_app_pkg = text.contains("ALL APPLICATION PACKAGES:");
+                    let has_lpac = text.contains("ALL RESTRICTED APPLICATION PACKAGES:");
+                    if !has_app_pkg || !has_lpac {
+                        let _ = std::process::Command::new("icacls")
+                            .arg(app_dir)
+                            .args([
+                                "/grant",
+                                "*S-1-15-2-1:(OI)(CI)(RX)",
+                                "/grant",
+                                "*S-1-15-2-2:(OI)(CI)(RX)",
+                                "/grant",
+                                "*S-1-5-32-545:(OI)(CI)(RX)",
+                                "/T",
+                                "/Q",
+                            ])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .status();
+                    }
+                    let _ = std::fs::write(&global_stamp, sig);
                 }
             }
         }
     }
 
     // Chromium LPAC network/storage utility processes need read/modify access under CefData
-    // when launched under a normal Medium-IL token.
-    let _ = std::fs::create_dir_all(cef_data_dir);
+    // when launched under a normal Medium-IL token. Cache sentinel so repeat launches do 0 spawns.
+    let cef_marker = cef_data_dir.join(".acl_verified_v1");
+    if cef_marker.is_file() {
+        return;
+    }
     if let Ok(acl_out) = std::process::Command::new("icacls")
         .arg(cef_data_dir)
         .creation_flags(CREATE_NO_WINDOW)
@@ -701,6 +736,7 @@ fn ensure_app_dir_sandbox_acl(cef_data_dir: &std::path::Path) {
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
+        let _ = std::fs::write(&cef_marker, b"1");
     }
 }
 }

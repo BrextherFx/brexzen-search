@@ -6,7 +6,7 @@ use std::sync::{
     Arc, Mutex, RwLock,
 };
 
-use brex_ipc::{EngineCommand, EngineEvent, PaneLayoutSpec, RectBounds};
+use brex_ipc::{CaptureMode, EngineCommand, EngineEvent, PaneLayoutSpec, RectBounds};
 use cef::{
     browser_host_create_browser, request_context_create_context, Browser, BrowserSettings,
     CefString, ImplBrowser, ImplBrowserHost, ImplFrame, ImplRequestContext, Rect, Registration,
@@ -67,6 +67,7 @@ impl ChromiumHost {
             role_by_id: Arc::new(Mutex::new(HashMap::new())),
             pending_eval: Arc::new(Mutex::new(HashMap::new())),
             pending_capture: Arc::new(Mutex::new(HashMap::new())),
+            pending_screenshot: Arc::new(Mutex::new(HashMap::new())),
             doc_urls: Arc::new(Mutex::new(HashMap::new())),
             tracked_urls: Arc::new(Mutex::new(HashSet::new())),
             download_uuids: Arc::new(Mutex::new(HashMap::new())),
@@ -198,6 +199,32 @@ impl ChromiumHost {
             None,
             ctx_opt.as_mut(),
         );
+    }
+
+    fn send_cdp_command(
+        &mut self,
+        browser: &Browser,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Option<(i32, i32)> {
+        let bid = browser.identifier();
+        let host = browser.host()?;
+        if !self.devtools_attached.contains(&bid) {
+            let mut obs = BrexDevToolsObserver::new(self.client_state.clone());
+            if let Some(reg) = host.add_dev_tools_message_observer(Some(&mut obs)) {
+                self.devtools_regs.push(reg);
+            }
+            self.devtools_attached.insert(bid);
+        }
+        let msg_id = self.next_cdp_id.fetch_add(1, Ordering::SeqCst);
+        let payload = serde_json::json!({
+            "id": msg_id,
+            "method": method,
+            "params": params,
+        })
+        .to_string();
+        let _ = host.send_dev_tools_message(Some(payload.as_bytes()));
+        Some((bid, msg_id))
     }
 
     fn browser_for(&self, role: BrowserRole) -> Option<Browser> {
@@ -697,32 +724,17 @@ impl ChromiumHost {
                 script,
             } => {
                 if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
-                    let bid = b.identifier();
-                    if let Some(h) = b.host() {
-                        if !self.devtools_attached.contains(&bid) {
-                            let mut obs = BrexDevToolsObserver::new(self.client_state.clone());
-                            if let Some(reg) = h.add_dev_tools_message_observer(Some(&mut obs)) {
-                                self.devtools_regs.push(reg);
-                            }
-                            self.devtools_attached.insert(bid);
-                        }
-                        let msg_id = self.next_cdp_id.fetch_add(1, Ordering::SeqCst);
+                    let params = serde_json::json!({
+                        "expression": script,
+                        "returnByValue": true,
+                        "awaitPromise": true
+                    });
+                    if let Some((bid, msg_id)) = self.send_cdp_command(&b, "Runtime.evaluate", params) {
                         self.client_state
                             .pending_eval
                             .lock()
                             .unwrap()
                             .insert((bid, msg_id), (tab_id, request_id));
-                        let payload = serde_json::json!({
-                            "id": msg_id,
-                            "method": "Runtime.evaluate",
-                            "params": {
-                                "expression": script,
-                                "returnByValue": true,
-                                "awaitPromise": true
-                            }
-                        })
-                        .to_string();
-                        let _ = h.send_dev_tools_message(Some(payload.as_bytes()));
                         return;
                     }
                 }
@@ -908,28 +920,43 @@ impl ChromiumHost {
                     BrowserRole::Tab(tab_id)
                 };
                 if let Some(b) = self.browser_for(role) {
-                    let bid = b.identifier();
-                    if let Some(h) = b.host() {
-                        if !self.devtools_attached.contains(&bid) {
-                            let mut obs = BrexDevToolsObserver::new(self.client_state.clone());
-                            if let Some(reg) = h.add_dev_tools_message_observer(Some(&mut obs)) {
-                                self.devtools_regs.push(reg);
-                            }
-                            self.devtools_attached.insert(bid);
-                        }
-                        let msg_id = self.next_cdp_id.fetch_add(1, Ordering::SeqCst);
+                    if let Some((bid, msg_id)) = self.send_cdp_command(
+                        &b,
+                        "Page.captureScreenshot",
+                        serde_json::json!({ "format": "jpeg", "quality": 70 }),
+                    ) {
                         self.client_state
                             .pending_capture
                             .lock()
                             .unwrap()
                             .insert((bid, msg_id), tab_id);
-                        let payload = serde_json::json!({
-                            "id": msg_id,
-                            "method": "Page.captureScreenshot",
-                            "params": { "format": "jpeg", "quality": 70 }
-                        })
-                        .to_string();
-                        let _ = h.send_dev_tools_message(Some(payload.as_bytes()));
+                    }
+                }
+            }
+            EngineCommand::CapturePageScreenshot { tab_id, mode, clip } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    let mut params = serde_json::json!({
+                        "format": "png",
+                        "fromSurface": true,
+                        "captureBeyondViewport": matches!(mode, CaptureMode::FullPage),
+                    });
+                    if let Some(c) = clip {
+                        params["clip"] = serde_json::json!({
+                            "x": c.x.max(0.0),
+                            "y": c.y.max(0.0),
+                            "width": c.width.max(4.0),
+                            "height": c.height.max(4.0),
+                            "scale": c.scale.max(0.5),
+                        });
+                    }
+                    if let Some((bid, msg_id)) =
+                        self.send_cdp_command(&b, "Page.captureScreenshot", params)
+                    {
+                        self.client_state
+                            .pending_screenshot
+                            .lock()
+                            .unwrap()
+                            .insert((bid, msg_id), (tab_id, mode));
                     }
                 }
             }

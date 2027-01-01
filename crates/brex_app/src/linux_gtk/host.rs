@@ -1071,7 +1071,9 @@ impl LinuxGtkHost {
                 }
                 self.last_redirect_guard.remove(&tab_id);
             }
-            HostCommand::CaptureTabPreview { .. } | HostCommand::CaptureTabScreenshot { .. } => {}
+            HostCommand::CaptureTabPreview { .. }
+            | HostCommand::CaptureTabScreenshot { .. }
+            | HostCommand::CapturePageScreenshot { .. } => {}
             HostCommand::ExecuteTabScript { tab_id, script } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     unsafe {

@@ -60,6 +60,12 @@ const SiteControlModal = lazy(() =>
 const ThemesModal = lazy(() =>
   import('../features/extensions/SecondaryModals').then((m) => ({ default: m.ThemesModal })),
 );
+const ScreenshotModal = lazy(() =>
+  import('../features/tools/CaptureMediaModals').then((m) => ({ default: m.ScreenshotModal })),
+);
+const MediaDownloaderModal = lazy(() =>
+  import('../features/tools/CaptureMediaModals').then((m) => ({ default: m.MediaDownloaderModal })),
+);
 
 export function App() {
   const snapshot = useBrowserStore((s) => s.snapshot);
@@ -186,6 +192,10 @@ export function App() {
         return <QuitConfirmModal />;
       case 'mainmenu':
         return <MainMenuModal />;
+      case 'capture':
+        return <ScreenshotModal />;
+      case 'media':
+        return <MediaDownloaderModal />;
       default:
         return null;
     }

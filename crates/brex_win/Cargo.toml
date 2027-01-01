@@ -9,6 +9,7 @@ brex_core = { path = "../brex_core" }
 brex_data = { path = "../brex_data" }
 chrono.workspace = true
 notify.workspace = true
+png.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

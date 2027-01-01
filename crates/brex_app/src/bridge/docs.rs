@@ -419,7 +419,7 @@ impl AppState {
     }
 }
 
-fn sanitize_file_name(name: &str) -> String {
+pub(super) fn sanitize_file_name(name: &str) -> String {
     let base = Path::new(name)
         .file_name()
         .and_then(|n| n.to_str())
@@ -442,7 +442,7 @@ fn sanitize_file_name(name: &str) -> String {
     }
 }
 
-fn unique_temp_doc_path(dir: &Path, safe_name: &str) -> PathBuf {
+pub(super) fn unique_temp_doc_path(dir: &Path, safe_name: &str) -> PathBuf {
     let candidate = dir.join(safe_name);
     if !candidate.exists() {
         return candidate;

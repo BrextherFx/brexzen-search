@@ -10,7 +10,7 @@ use brex_chromium::{
     ShellAssetProvider, BREX_SHELL_ORIGIN,
 };
 use brex_core::security::PromptInjectionDetector;
-use brex_ipc::{EngineCommand, EngineEvent, PaneLayoutSpec, RectBounds};
+use brex_ipc::{CaptureMode, EngineCommand, EngineEvent, PaneLayoutSpec, RectBounds};
 use brex_win::ipc::AgentPageSnapshot;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
@@ -717,9 +717,24 @@ impl CefBrowserBridge {
                 }
             }
             HostCommand::CaptureTabScreenshot { tab_id } => {
-                self.pending_screenshots.insert(tab_id);
-                self.cef_host
-                    .execute_command(EngineCommand::CaptureTabPreview { tab_id });
+                if tab_id.is_nil() {
+                    self.pending_screenshots.insert(tab_id);
+                    self.cef_host
+                        .execute_command(EngineCommand::CaptureTabPreview { tab_id });
+                } else {
+                    self.cef_host.execute_command(EngineCommand::CapturePageScreenshot {
+                        tab_id,
+                        mode: CaptureMode::Visible,
+                        clip: None,
+                    });
+                }
+            }
+            HostCommand::CapturePageScreenshot { tab_id, mode, clip } => {
+                self.cef_host.execute_command(EngineCommand::CapturePageScreenshot {
+                    tab_id,
+                    mode,
+                    clip,
+                });
             }
             HostCommand::TranslateTab { tab_id, target_lang } => {
                 let req_id = self.next_eval_id.fetch_add(1, Ordering::SeqCst);
@@ -781,23 +796,18 @@ impl CefBrowserBridge {
             }
             EngineEvent::TabNavigationStarting { tab_id, url, .. } => {
                 self.app.reset_blocked_count(tab_id);
-                if let Some(t) = self
-                    .app
-                    .inner
-                    .write()
-                    .unwrap()
-                    .snapshot
-                    .tabs
-                    .iter_mut()
-                    .find(|t| t.id == tab_id)
                 {
-                    t.is_loading = true;
-                    t.load_error = None;
-                    if !url.is_empty() {
-                        if t.url != url {
-                            t.is_reader_mode = false;
+                    let mut g = self.app.inner.write().unwrap();
+                    g.tab_detected_media.remove(&tab_id);
+                    if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        t.is_loading = true;
+                        t.load_error = None;
+                        if !url.is_empty() {
+                            if t.url != url {
+                                t.is_reader_mode = false;
+                            }
+                            t.url = url;
                         }
-                        t.url = url;
                     }
                 }
                 self.app.emit(HostCommand::SyncChromeUi);
@@ -1317,6 +1327,69 @@ impl CefBrowserBridge {
                 self.cef_host.resize_shell(w, h);
                 self.app.emit_layout_sync();
             }
+            EngineEvent::ScreenshotCaptured {
+                tab_id,
+                mode,
+                png_bytes,
+            } => {
+                self.app.store_captured_screenshot(tab_id, mode, &png_bytes);
+            }
+            EngineEvent::MediaDownloadRequested {
+                tab_id,
+                url,
+                suggested_name,
+            } => {
+                let name_opt = if suggested_name.trim().is_empty() {
+                    None
+                } else {
+                    Some(suggested_name)
+                };
+                self.app
+                    .start_media_download(url, name_opt, Some(tab_id));
+            }
+            EngineEvent::ScreenshotToolRequested { .. } => {
+                self.app.execute_command("view.capture");
+            }
+            EngineEvent::RendererCrashed { tab_id, reason } => {
+                let tab_url = {
+                    let mut g = self.app.inner.write().unwrap();
+                    let u = g
+                        .snapshot
+                        .tabs
+                        .iter_mut()
+                        .find(|t| t.id == tab_id)
+                        .map(|t| {
+                            t.is_loading = false;
+                            t.load_error = Some(format!(
+                                "Page renderer terminated ({reason}). Press Reload to restore."
+                            ));
+                            t.url.clone()
+                        })
+                        .unwrap_or_default();
+                    g.transient_toast = Some(format!("Tab process recovered ({reason})"));
+                    u
+                };
+                if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                    let log_dir = std::path::PathBuf::from(local).join("BrexSearch");
+                    let _ = std::fs::create_dir_all(&log_dir);
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(log_dir.join("crash_recovery.log"))
+                    {
+                        use std::io::Write;
+                        let _ = writeln!(
+                            f,
+                            "[{}] renderer_terminated tab={} url={} reason={}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                            tab_id,
+                            tab_url,
+                            reason
+                        );
+                    }
+                }
+                self.app.emit(HostCommand::SyncChromeUi);
+            }
             _ => {}
         }
     }
@@ -1359,6 +1432,8 @@ impl CefBrowserBridge {
             (true, true, false, 0x44) => self.app.execute_command("view.dusk"),
             (true, true, false, 0x41) => self.app.execute_command("view.ask"),
             (true, true, false, 0x50) => self.app.execute_command("view.float"),
+            (true, false, false, 0x50) => self.app.execute_command("file.print"),
+            (true, true, false, 0x58) => self.app.execute_command("view.capture"),
             (true, false, false, 0x51) => self.app.execute_command("app.quit"),
             (false, false, false, 0x7A) => self.app.execute_command("view.fullScreen"),
             (false, false, false, 0x7B) => self.app.execute_command("view.inspector"),

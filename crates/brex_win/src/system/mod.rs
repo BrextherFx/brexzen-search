@@ -430,6 +430,258 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
     }
 }
 
+/// Reads UTF-8 plain text from the native OS clipboard (used by Paste & Go and shell menus).
+pub fn read_text_from_clipboard() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HGLOBAL;
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, GetClipboardData, OpenClipboard,
+        };
+        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+
+        const CF_UNICODETEXT_FMT: u32 = 13;
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return None;
+            }
+            let mut result = None;
+            if let Ok(handle) = GetClipboardData(CF_UNICODETEXT_FMT) {
+                let hglob = HGLOBAL(handle.0);
+                let ptr = GlobalLock(hglob) as *const u16;
+                if !ptr.is_null() {
+                    let mut len = 0usize;
+                    while *ptr.add(len) != 0 && len < 65536 {
+                        len += 1;
+                    }
+                    let slice = std::slice::from_raw_parts(ptr, len);
+                    if let Ok(s) = String::from_utf16(slice) {
+                        result = Some(s);
+                    }
+                    let _ = GlobalUnlock(hglob);
+                }
+            }
+            let _ = CloseClipboard();
+            result
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use std::process::Command;
+        for (cmd, args) in [
+            ("wl-paste", &["--no-newline"][..]),
+            ("xclip", &["-selection", "clipboard", "-o"][..]),
+            ("xsel", &["--clipboard", "--output"][..]),
+        ] {
+            if let Ok(out) = Command::new(cmd).args(args).output() {
+                if out.status.success() {
+                    if let Ok(s) = String::from_utf8(out.stdout) {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Decodes PNG bytes to RGBA8 pixels (expanding Palette/Grayscale cleanly).
+pub fn decode_png_rgba(png_bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let raw = &buf[..info.buffer_size()];
+    let w = info.width;
+    let h = info.height;
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for chunk in raw.chunks_exact(3) {
+                out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for chunk in raw.chunks_exact(2) {
+                out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for &g in raw {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        png::ColorType::Indexed => return None,
+    };
+    Some((w, h, rgba))
+}
+
+/// Crops a PNG byte buffer to the given pixel bounds (`x, y, width, height`), clamping to image dimensions.
+pub fn crop_png_bytes(
+    png_bytes: &[u8],
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> anyhow::Result<Vec<u8>> {
+    let (img_w, img_h, rgba) = decode_png_rgba(png_bytes)
+        .ok_or_else(|| anyhow::anyhow!("Invalid PNG image buffer"))?;
+    if img_w == 0 || img_h == 0 {
+        anyhow::bail!("Empty PNG dimensions");
+    }
+    let sx = x.min(img_w.saturating_sub(1));
+    let sy = y.min(img_h.saturating_sub(1));
+    let cw = width.max(1).min(img_w - sx);
+    let ch = height.max(1).min(img_h - sy);
+    let mut cropped = Vec::with_capacity((cw * ch * 4) as usize);
+    let stride = (img_w * 4) as usize;
+    for row in sy..(sy + ch) {
+        let start = (row as usize) * stride + (sx as usize) * 4;
+        let end = start + (cw as usize) * 4;
+        cropped.extend_from_slice(&rgba[start..end]);
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, cw, ch);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header()?;
+        writer.write_image_data(&cropped)?;
+    }
+    Ok(out)
+}
+
+/// Copies a PNG screenshot to the OS clipboard (Windows sets both `CF_DIB` and `"PNG"`).
+pub fn copy_png_to_clipboard(png_bytes: &[u8]) -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::{GlobalFree, HANDLE};
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+
+        const CF_DIB_FMT: u32 = 8;
+        let Some((w, h, rgba)) = decode_png_rgba(png_bytes) else {
+            return false;
+        };
+        if w == 0 || h == 0 {
+            return false;
+        }
+        // Build 40-byte BITMAPINFOHEADER + bottom-up BGRA pixels
+        let dib_len = 40 + (w as usize) * (h as usize) * 4;
+        let mut dib = vec![0u8; dib_len];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes()); // biSize
+        dib[4..8].copy_from_slice(&(w as i32).to_le_bytes()); // biWidth
+        dib[8..12].copy_from_slice(&(h as i32).to_le_bytes()); // biHeight (positive = bottom-up)
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes()); // biPlanes
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes()); // biBitCount
+        // biCompression = BI_RGB (0)
+        dib[20..24].copy_from_slice(&(((w as usize) * (h as usize) * 4) as u32).to_le_bytes());
+        let row_bytes = (w as usize) * 4;
+        for row in 0..(h as usize) {
+            let src_row = (h as usize) - 1 - row;
+            let s_off = src_row * row_bytes;
+            let d_off = 40 + row * row_bytes;
+            for col in 0..(w as usize) {
+                let p = s_off + col * 4;
+                let q = d_off + col * 4;
+                dib[q] = rgba[p + 2];     // B
+                dib[q + 1] = rgba[p + 1]; // G
+                dib[q + 2] = rgba[p];     // R
+                dib[q + 3] = rgba[p + 3]; // A
+            }
+        }
+
+        unsafe {
+            let Ok(hdib) = GlobalAlloc(GMEM_MOVEABLE, dib.len()) else {
+                return false;
+            };
+            let pdib = GlobalLock(hdib) as *mut u8;
+            if pdib.is_null() {
+                let _ = GlobalFree(Some(hdib));
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(dib.as_ptr(), pdib, dib.len());
+            let _ = GlobalUnlock(hdib);
+
+            let png_fmt = RegisterClipboardFormatW(w!("PNG"));
+            let hpng = GlobalAlloc(GMEM_MOVEABLE, png_bytes.len()).ok().and_then(|h| {
+                let p = GlobalLock(h) as *mut u8;
+                if p.is_null() {
+                    let _ = GlobalFree(Some(h));
+                    None
+                } else {
+                    std::ptr::copy_nonoverlapping(png_bytes.as_ptr(), p, png_bytes.len());
+                    let _ = GlobalUnlock(h);
+                    Some(h)
+                }
+            });
+
+            if OpenClipboard(None).is_err() {
+                let _ = GlobalFree(Some(hdib));
+                if let Some(h) = hpng {
+                    let _ = GlobalFree(Some(h));
+                }
+                return false;
+            }
+            let ok_dib = EmptyClipboard().is_ok()
+                && SetClipboardData(CF_DIB_FMT, Some(HANDLE(hdib.0 as *mut c_void as _))).is_ok();
+            let mut ok_png = true;
+            if ok_dib && png_fmt != 0 {
+                if let Some(h) = hpng {
+                    ok_png = SetClipboardData(png_fmt, Some(HANDLE(h.0 as *mut c_void as _))).is_ok();
+                    if !ok_png {
+                        let _ = GlobalFree(Some(h));
+                    }
+                }
+            } else if let Some(h) = hpng {
+                let _ = GlobalFree(Some(h));
+            }
+            let _ = CloseClipboard();
+            if !ok_dib {
+                let _ = GlobalFree(Some(hdib));
+            }
+            ok_dib && ok_png
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        for (cmd, args) in [
+            ("wl-copy", &["--type", "image/png"][..]),
+            ("xclip", &["-selection", "clipboard", "-t", "image/png"][..]),
+        ] {
+            if let Ok(mut child) = Command::new(cmd)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(png_bytes);
+                }
+                if child.wait().map(|s| s.success()).unwrap_or(false) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 /// Clears the native OS clipboard ONLY if its current UTF-8 text matches `expected`.
 /// Prevents overwriting unrelated content the user copied after copying a password.
 pub fn clear_clipboard_if_matches(expected: &str) -> bool {

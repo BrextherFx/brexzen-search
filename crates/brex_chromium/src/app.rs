@@ -186,7 +186,13 @@ wrap_app! {
             cmd.append_switch(Some(&CefString::from("disable-direct-composition-video-overlays")));
             cmd.append_switch_with_value(
                 Some(&CefString::from("disable-features")),
-                Some(&CefString::from("CalculateNativeWinOcclusion,DirectCompositionUseNV12DecodeSwapChain")),
+                Some(&CefString::from(
+                    "CalculateNativeWinOcclusion,DirectCompositionUseNV12DecodeSwapChain,FedCm,FedCmWithoutWellKnownEnforcement,FedCmMultipleIdentityProviders,FedCmAutofill,FedCmButtonMode,FedCmAmbientMode,FedCmLightweightMode,FedCmDelegation,FedCmIdPRegistration,FedCmNavigationInterception,FedCmSegmentationPlatform",
+                )),
+            );
+            cmd.append_switch_with_value(
+                Some(&CefString::from("disable-blink-features")),
+                Some(&CefString::from("FedCm")),
             );
             cmd.append_switch_with_value(
                 Some(&CefString::from("enable-features")),

@@ -594,6 +594,26 @@ export interface BrowserStateSnapshot {
     executablePath?: string;
     os?: string;
   };
+  detectedMedia?: DetectedMediaItem[];
+  capturedScreenshot?: ActiveScreenshotCapture | null;
+}
+
+export interface DetectedMediaItem {
+  url: string;
+  kind: 'video' | 'audio' | 'stream' | 'image' | string;
+  ext: string;
+  title: string;
+  resolution: string;
+}
+
+export interface ActiveScreenshotCapture {
+  id: string;
+  mode: string;
+  dataUrl: string;
+  fileName: string;
+  savedPath: string;
+  capturedUtc: string;
+  tabTitle: string;
 }
 
 export interface ConnectedDeviceRecord {
@@ -661,4 +681,6 @@ export type ModalKind =
   | 'consent'
   | 'quit'
   | 'mainmenu'
+  | 'capture'
+  | 'media'
   | null;

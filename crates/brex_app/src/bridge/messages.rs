@@ -1,10 +1,13 @@
 //! IPC message dispatchers for sandboxed web pages (rexPage) and shell chrome (rexChrome).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use base64::Engine as _;
+
 use brex_core::models::{
-    AiProviderKind, AppSettings, BookmarkNode, DeckSlide,
-    DownloadControlAction, DownloadState, HomeThemeKind, KeywordShortcut,
+    AiProviderKind, AppSettings, BookmarkNode, DeckSlide, DownloadControlAction, DownloadEntry,
+    DownloadState, HomeThemeKind, KeywordShortcut,
     LinkMatchMode, MeetingItem, PermissionChoice, PinFolder, PresentationDeck,
     Profile, SiteAccessMode, SitePermissionRecord, SiteStyle,
     Space, SpaceRoute, SpaceStrength, SpacesExportBundle, SpacesExportProfile,
@@ -243,6 +246,61 @@ impl AppState {
                     }
                 }
             }
+            "screenshot_region" => {
+                let is_active = {
+                    let g = self.inner.read().unwrap();
+                    g.active_tab_id == Some(source_tab_id)
+                        && g.snapshot
+                            .tabs
+                            .iter()
+                            .any(|t| t.id == source_tab_id && Self::is_live_web_url(&t.url))
+                };
+                if !is_active {
+                    return;
+                }
+                let Some(clip) = parse_screenshot_region_clip(&msg) else {
+                    return;
+                };
+                let this = Arc::clone(self);
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                        this.emit(HostCommand::CapturePageScreenshot {
+                            tab_id: source_tab_id,
+                            mode: brex_ipc::CaptureMode::Area,
+                            clip: Some(clip),
+                        });
+                    });
+                } else {
+                    self.emit(HostCommand::CapturePageScreenshot {
+                        tab_id: source_tab_id,
+                        mode: brex_ipc::CaptureMode::Area,
+                        clip: Some(clip),
+                    });
+                }
+            }
+            "media_detected" => {
+                let items = msg
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| parse_detected_media_items(arr))
+                    .unwrap_or_default();
+                let should_sync = {
+                    let mut g = self.inner.write().unwrap();
+                    let changed = g.tab_detected_media.get(&source_tab_id) != Some(&items);
+                    if changed {
+                        if items.is_empty() {
+                            g.tab_detected_media.remove(&source_tab_id);
+                        } else {
+                            g.tab_detected_media.insert(source_tab_id, items);
+                        }
+                    }
+                    changed && g.active_tab_id == Some(source_tab_id)
+                };
+                if should_sync {
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
             _ => {}
         }
     }
@@ -271,6 +329,9 @@ impl AppState {
                         ) {
                             d.state = DownloadState::Cancelled;
                             g.transient_toast = Some("Download cancelled.".into());
+                            if let Some(flag) = self.media_cancel_flags.lock().unwrap().get(&id) {
+                                flag.store(true, Ordering::SeqCst);
+                            }
                             updated = true;
                         }
                     }
@@ -3128,7 +3189,221 @@ impl AppState {
             }
             "capture_screenshot" => {
                 if let Some(tid) = self.inner.read().unwrap().active_tab_id {
-                    self.emit(HostCommand::CaptureTabScreenshot { tab_id: tid });
+                    self.emit(HostCommand::CapturePageScreenshot {
+                        tab_id: tid,
+                        mode: brex_ipc::CaptureMode::Visible,
+                        clip: None,
+                    });
+                }
+            }
+            "start_screenshot_capture" => {
+                let raw_mode = msg.get("mode").and_then(|v| v.as_str()).unwrap_or("visible");
+                let mode = match raw_mode {
+                    "area" => brex_ipc::CaptureMode::Area,
+                    "full" | "fullpage" => brex_ipc::CaptureMode::FullPage,
+                    _ => brex_ipc::CaptureMode::Visible,
+                };
+                let active_live = {
+                    let g = self.inner.read().unwrap();
+                    g.active_tab_id.and_then(|aid| {
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == aid && Self::is_live_web_url(&t.url))
+                            .map(|t| t.id)
+                    })
+                };
+                let Some(tab_id) = active_live else {
+                    self.inner.write().unwrap().transient_toast = Some(
+                        "Open any website first to capture Visible, Area, or Full Page screenshots.".into(),
+                    );
+                    self.emit(HostCommand::SyncChromeUi);
+                    return;
+                };
+                {
+                    let mut g = self.inner.write().unwrap();
+                    g.modal_hides_tabs = false;
+                    g.modal_open = None;
+                    g.live_preview_data_url = None;
+                }
+                self.emit_layout_sync();
+                self.emit(HostCommand::SyncChromeUi);
+                if matches!(mode, brex_ipc::CaptureMode::Area) {
+                    self.emit(HostCommand::ExecuteTabScript {
+                        tab_id,
+                        script: "window.__search?.startAreaCapture?.();".to_string(),
+                    });
+                } else {
+                    let this = Arc::clone(self);
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        handle.spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(90)).await;
+                            this.emit(HostCommand::CapturePageScreenshot {
+                                tab_id,
+                                mode,
+                                clip: None,
+                            });
+                        });
+                    } else {
+                        self.emit(HostCommand::CapturePageScreenshot {
+                            tab_id,
+                            mode,
+                            clip: None,
+                        });
+                    }
+                }
+            }
+            "copy_screenshot_clipboard" => {
+                let data_url = msg.get("dataUrl").and_then(|v| v.as_str());
+                let ok = if let Some((bytes, _)) = self.resolve_screenshot_png_bytes(data_url) {
+                    brex_win::system::copy_png_to_clipboard(&bytes)
+                } else {
+                    false
+                };
+                self.inner.write().unwrap().transient_toast = Some(if ok {
+                    "Screenshot copied to clipboard.".into()
+                } else {
+                    "Could not copy screenshot image to clipboard.".into()
+                });
+                self.emit(HostCommand::SyncChromeUi);
+            }
+            "save_screenshot_as" => {
+                let data_url = msg.get("dataUrl").and_then(|v| v.as_str());
+                if let Some((bytes, default_name)) = self.resolve_screenshot_png_bytes(data_url) {
+                    if let Some(dest) = rfd::FileDialog::new()
+                        .set_title("Save Screenshot As PNG")
+                        .add_filter("PNG Image", &["png"])
+                        .set_file_name(&default_name)
+                        .save_file()
+                    {
+                        if std::fs::write(&dest, &bytes).is_ok() {
+                            let fname = dest
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or(&default_name)
+                                .to_string();
+                            let dest_str = dest.to_string_lossy().into_owned();
+                            {
+                                let mut g = self.inner.write().unwrap();
+                                if let Some(cap) = g.active_screenshot_capture.as_mut() {
+                                    cap.file_name = fname.clone();
+                                    cap.saved_path = dest_str.clone();
+                                    cap.data_url = format!(
+                                        "data:image/png;base64,{}",
+                                        base64::engine::general_purpose::STANDARD.encode(&bytes)
+                                    );
+                                }
+                                g.snapshot.downloads.insert(
+                                    0,
+                                    DownloadEntry {
+                                        id: Uuid::new_v4(),
+                                        file_name: fname.clone(),
+                                        source_url: String::new(),
+                                        destination_path: dest_str,
+                                        completed_bytes: bytes.len() as u64,
+                                        total_bytes: bytes.len() as u64,
+                                        state: DownloadState::Completed,
+                                        error_description: None,
+                                        started_utc: Utc::now(),
+                                        is_screenshot: true,
+                                    },
+                                );
+                                g.transient_toast = Some(format!("Saved screenshot: {fname}"));
+                            }
+                            self.persist_snapshot();
+                            self.emit(HostCommand::SyncChromeUi);
+                        }
+                    }
+                }
+            }
+            "clear_screenshot" => {
+                self.inner.write().unwrap().active_screenshot_capture = None;
+                self.emit(HostCommand::SyncChromeUi);
+            }
+            "scan_page_media" => {
+                let active_live = {
+                    let g = self.inner.read().unwrap();
+                    g.active_tab_id.and_then(|aid| {
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == aid && Self::is_live_web_url(&t.url))
+                            .map(|t| t.id)
+                    })
+                };
+                if let Some(tid) = active_live {
+                    self.emit(HostCommand::ExecuteTabScript {
+                        tab_id: tid,
+                        script: "window.__searchMediaSniffer?.scan?.();".to_string(),
+                    });
+                } else {
+                    self.inner.write().unwrap().transient_toast =
+                        Some("Open a webpage with video, audio, or images to scan media.".into());
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "download_media_url" => {
+                let raw_u = msg.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let title = msg
+                    .get("title")
+                    .or_else(|| msg.get("filename"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                let active_tab = self.inner.read().unwrap().active_tab_id;
+                if let Some(valid_url) = brex_ipc::PageBridgeMessage::validate_http_url(raw_u) {
+                    self.start_media_download(valid_url, title, active_tab);
+                } else {
+                    self.inner.write().unwrap().transient_toast =
+                        Some("Only direct http:// or https:// media links can be downloaded.".into());
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "copy_address_text" => {
+                let clean = msg.get("clean").and_then(|v| v.as_bool()).unwrap_or(false);
+                let raw = msg
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        let g = self.inner.read().unwrap();
+                        g.active_tab_id
+                            .and_then(|id| g.snapshot.tabs.iter().find(|t| t.id == id))
+                            .map(|t| t.url.clone())
+                            .unwrap_or_default()
+                    });
+                if !raw.trim().is_empty() {
+                    let final_text = if clean {
+                        brex_core::security::ClickTrackerStripper::strip(raw.trim())
+                    } else {
+                        raw.trim().to_string()
+                    };
+                    let ok = brex_win::system::copy_text_to_clipboard(&final_text);
+                    self.inner.write().unwrap().transient_toast = Some(if ok {
+                        if clean {
+                            "Copied clean link to clipboard".into()
+                        } else {
+                            "Copied address to clipboard".into()
+                        }
+                    } else {
+                        "Unable to copy to clipboard".into()
+                    });
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "paste_and_go" => {
+                let clip_text = msg
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(brex_win::system::read_text_from_clipboard)
+                    .unwrap_or_default();
+                let trimmed = clip_text.trim().to_string();
+                if trimmed.is_empty() {
+                    self.inner.write().unwrap().transient_toast =
+                        Some("Clipboard has no URL or search text.".into());
+                    self.emit(HostCommand::SyncChromeUi);
+                } else {
+                    self.open_or_navigate_tab(&trimmed, false, false, false, None);
                 }
             }
             "translate_page" => {
@@ -3287,5 +3562,471 @@ impl AppState {
                 self.handle_cloud_message(other, &msg);
             }
         }
+    }
+
+    /// Saves a captured PNG screenshot to Pictures\Brexzen Search, logs it in Downloads,
+    /// stores the preview in BrowserState, and opens Screenshot Studio in Chrome UI.
+    pub fn store_captured_screenshot(
+        &self,
+        tab_id: Uuid,
+        mode: brex_ipc::CaptureMode,
+        png_bytes: &[u8],
+    ) {
+        if png_bytes.is_empty() {
+            self.inner.write().unwrap().transient_toast =
+                Some("Screenshot capture returned empty image.".into());
+            self.emit(HostCommand::SyncChromeUi);
+            return;
+        }
+        let pics_dir = pictures_screenshots_dir();
+        let _ = std::fs::create_dir_all(&pics_dir);
+        let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let mode_label = match mode {
+            brex_ipc::CaptureMode::Area => "area",
+            brex_ipc::CaptureMode::FullPage => "full",
+            brex_ipc::CaptureMode::Visible => "visible",
+        };
+        let fname = format!("BrexzenShot_{ts}_{mode_label}.png");
+        let out_path = super::docs::unique_temp_doc_path(&pics_dir, &fname);
+        let final_name = out_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&fname)
+            .to_string();
+        let write_ok = std::fs::write(&out_path, png_bytes).is_ok();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+        let data_url = format!("data:image/png;base64,{b64}");
+        let shot_id = Uuid::new_v4();
+        let now_utc = Utc::now().to_rfc3339();
+
+        {
+            let mut g = self.inner.write().unwrap();
+            let tab_title = g
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .map(|t| t.display_title().to_string())
+                .unwrap_or_else(|| "Captured Page".to_string());
+            let saved_path = if write_ok {
+                out_path.to_string_lossy().into_owned()
+            } else {
+                String::new()
+            };
+            if write_ok {
+                g.snapshot.downloads.insert(
+                    0,
+                    DownloadEntry {
+                        id: shot_id,
+                        file_name: final_name.clone(),
+                        source_url: String::new(),
+                        destination_path: saved_path.clone(),
+                        completed_bytes: png_bytes.len() as u64,
+                        total_bytes: png_bytes.len() as u64,
+                        state: DownloadState::Completed,
+                        error_description: None,
+                        started_utc: Utc::now(),
+                        is_screenshot: true,
+                    },
+                );
+            }
+            g.active_screenshot_capture = Some(ActiveScreenshotCapture {
+                id: shot_id,
+                mode: mode_label.to_string(),
+                data_url,
+                file_name: final_name.clone(),
+                saved_path,
+                captured_utc: now_utc,
+                tab_title,
+            });
+            g.transient_toast = Some(format!("Captured: {final_name}"));
+        }
+        self.persist_snapshot();
+        self.emit(HostCommand::SyncChromeUi);
+        self.emit(HostCommand::FocusChrome);
+        self.emit(HostCommand::PushChromeJson(json!({
+            "type": "ui_action",
+            "action": "open_capture",
+        })));
+    }
+
+    /// Streams a direct http/https media resource to the Downloads folder with live
+    /// progress reporting and immediate cancellation support.
+    pub fn start_media_download(
+        self: &Arc<Self>,
+        url: String,
+        suggested_name: Option<String>,
+        source_tab_id: Option<Uuid>,
+    ) {
+        let Some(clean_url) = brex_ipc::PageBridgeMessage::validate_http_url(&url) else {
+            self.inner.write().unwrap().transient_toast =
+                Some("Invalid media download URL.".into());
+            self.emit(HostCommand::SyncChromeUi);
+            return;
+        };
+
+        let raw_name = derive_media_filename(&clean_url, suggested_name.as_deref());
+        let safe_name = super::docs::sanitize_file_name(&raw_name);
+        let (downloads_dir, referer_url) = {
+            let g = self.inner.read().unwrap();
+            let dir = std::path::PathBuf::from(&g.settings.downloads_folder);
+            let ref_url = source_tab_id
+                .or(g.active_tab_id)
+                .and_then(|id| g.snapshot.tabs.iter().find(|t| t.id == id))
+                .map(|t| t.url.clone())
+                .filter(|u| Self::is_live_web_url(u));
+            (dir, ref_url)
+        };
+        let _ = std::fs::create_dir_all(&downloads_dir);
+        let dest_path = super::docs::unique_temp_doc_path(&downloads_dir, &safe_name);
+        let final_name = dest_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&safe_name)
+            .to_string();
+        let dest_str = dest_path.to_string_lossy().into_owned();
+        let dl_id = Uuid::new_v4();
+
+        {
+            let mut g = self.inner.write().unwrap();
+            g.snapshot.downloads.insert(
+                0,
+                DownloadEntry {
+                    id: dl_id,
+                    file_name: final_name.clone(),
+                    source_url: clean_url.clone(),
+                    destination_path: dest_str,
+                    completed_bytes: 0,
+                    total_bytes: 0,
+                    state: DownloadState::Downloading,
+                    error_description: None,
+                    started_utc: Utc::now(),
+                    is_screenshot: false,
+                },
+            );
+            g.transient_toast = Some(format!("Downloading {final_name}…"));
+        }
+
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        self.media_cancel_flags
+            .lock()
+            .unwrap()
+            .insert(dl_id, Arc::clone(&cancel_flag));
+        self.emit(HostCommand::SyncChromeUi);
+
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let this = Arc::clone(self);
+        handle.spawn(async move {
+            use tokio::io::AsyncWriteExt;
+
+            let cleanup_flag = || {
+                this.media_cancel_flags.lock().unwrap().remove(&dl_id);
+            };
+            let client = match reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::limited(8))
+                .connect_timeout(std::time::Duration::from_secs(20))
+                .timeout(std::time::Duration::from_secs(900))
+                .build()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    cleanup_flag();
+                    this.finish_media_download_err(dl_id, format!("HTTP client error: {e}"));
+                    return;
+                }
+            };
+
+            let mut req = client.get(&clean_url).header(
+                reqwest::header::USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) BrexzenSearch/1.0 Chrome/134.0.0.0 Safari/537.36",
+            );
+            if let Some(ref ref_u) = referer_url {
+                req = req.header(reqwest::header::REFERER, ref_u);
+            }
+            let mut resp = match req.send().await {
+                Ok(r) if r.status().is_success() => r,
+                Ok(r) => {
+                    let code = r.status().as_u16();
+                    cleanup_flag();
+                    this.finish_media_download_err(dl_id, format!("Server returned HTTP {code}"));
+                    return;
+                }
+                Err(e) => {
+                    cleanup_flag();
+                    this.finish_media_download_err(dl_id, format!("Download request failed: {e}"));
+                    return;
+                }
+            };
+
+            let total_len = resp.content_length().unwrap_or(0);
+            if total_len > 0 {
+                let mut g = this.inner.write().unwrap();
+                if let Some(d) = g.snapshot.downloads.iter_mut().find(|d| d.id == dl_id) {
+                    d.total_bytes = total_len;
+                }
+            }
+
+            let mut file = match tokio::fs::File::create(&dest_path).await {
+                Ok(f) => f,
+                Err(e) => {
+                    cleanup_flag();
+                    this.finish_media_download_err(dl_id, format!("Cannot create file: {e}"));
+                    return;
+                }
+            };
+
+            let mut received: u64 = 0;
+            let mut last_tick = std::time::Instant::now();
+            loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&dest_path).await;
+                    cleanup_flag();
+                    this.persist_snapshot();
+                    this.emit(HostCommand::SyncChromeUi);
+                    return;
+                }
+                match resp.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if let Err(e) = file.write_all(&chunk).await {
+                            drop(file);
+                            let _ = tokio::fs::remove_file(&dest_path).await;
+                            cleanup_flag();
+                            this.finish_media_download_err(dl_id, format!("Disk write error: {e}"));
+                            return;
+                        }
+                        received += chunk.len() as u64;
+                        if last_tick.elapsed().as_millis() >= 150 {
+                            last_tick = std::time::Instant::now();
+                            {
+                                let mut g = this.inner.write().unwrap();
+                                if let Some(d) =
+                                    g.snapshot.downloads.iter_mut().find(|d| d.id == dl_id)
+                                {
+                                    d.completed_bytes = received;
+                                    if d.total_bytes < received {
+                                        d.total_bytes = received;
+                                    }
+                                }
+                            }
+                            this.emit(HostCommand::SyncChromeUi);
+                        }
+                    }
+                    Ok(None) => {
+                        let _ = file.flush().await;
+                        drop(file);
+                        cleanup_flag();
+                        {
+                            let mut g = this.inner.write().unwrap();
+                            if let Some(d) = g.snapshot.downloads.iter_mut().find(|d| d.id == dl_id) {
+                                d.completed_bytes = received;
+                                if d.total_bytes == 0 || d.total_bytes < received {
+                                    d.total_bytes = received;
+                                }
+                                d.state = DownloadState::Completed;
+                            }
+                            g.transient_toast = Some(format!("Downloaded {final_name}"));
+                        }
+                        this.persist_snapshot();
+                        this.emit(HostCommand::SyncChromeUi);
+                        return;
+                    }
+                    Err(e) => {
+                        drop(file);
+                        let _ = tokio::fs::remove_file(&dest_path).await;
+                        cleanup_flag();
+                        this.finish_media_download_err(dl_id, format!("Stream interrupted: {e}"));
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    fn finish_media_download_err(&self, dl_id: Uuid, err: String) {
+        {
+            let mut g = self.inner.write().unwrap();
+            if let Some(d) = g.snapshot.downloads.iter_mut().find(|d| d.id == dl_id) {
+                if !matches!(d.state, DownloadState::Cancelled) {
+                    d.state = DownloadState::Failed;
+                    d.error_description = Some(err.clone());
+                }
+            }
+            g.transient_toast = Some(err);
+        }
+        self.persist_snapshot();
+        self.emit(HostCommand::SyncChromeUi);
+    }
+
+    fn resolve_screenshot_png_bytes(&self, optional_data_url: Option<&str>) -> Option<(Vec<u8>, String)> {
+        let default_name = self
+            .inner
+            .read()
+            .unwrap()
+            .active_screenshot_capture
+            .as_ref()
+            .map(|c| c.file_name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                    "BrexzenShot_{}.png",
+                    chrono::Local::now().format("%Y%m%d_%H%M%S")
+                )
+            });
+
+        if let Some(raw_du) = optional_data_url {
+            if let Some(b64) = raw_du.strip_prefix("data:image/png;base64,") {
+                if b64.len() <= 45_000_000 {
+                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                        if !bytes.is_empty() {
+                            return Some((bytes, default_name));
+                        }
+                    }
+                }
+            }
+        }
+
+        let path = self
+            .inner
+            .read()
+            .unwrap()
+            .active_screenshot_capture
+            .as_ref()
+            .map(|c| c.saved_path.clone())?;
+        if path.is_empty() {
+            return None;
+        }
+        std::fs::read(&path).ok().map(|b| (b, default_name))
+    }
+}
+
+pub(crate) fn pictures_screenshots_dir() -> std::path::PathBuf {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("Pictures")
+        .join("Brexzen Search")
+}
+
+pub(crate) fn parse_screenshot_region_clip(msg: &Value) -> Option<brex_ipc::ScreenshotClipRect> {
+    let x = msg.get("x").and_then(|v| v.as_f64())?;
+    let y = msg.get("y").and_then(|v| v.as_f64())?;
+    let width = msg.get("width").and_then(|v| v.as_f64())?;
+    let height = msg.get("height").and_then(|v| v.as_f64())?;
+    let dpr = msg.get("dpr").and_then(|v| v.as_f64()).unwrap_or(1.0);
+    if !(x.is_finite()
+        && y.is_finite()
+        && width.is_finite()
+        && height.is_finite()
+        && dpr.is_finite())
+        || width < 4.0
+        || height < 4.0
+    {
+        return None;
+    }
+    Some(brex_ipc::ScreenshotClipRect {
+        x: x.clamp(0.0, 32768.0),
+        y: y.clamp(0.0, 32768.0),
+        width: width.clamp(4.0, 16384.0),
+        height: height.clamp(4.0, 16384.0),
+        scale: dpr.clamp(0.5, 4.0),
+    })
+}
+
+pub(crate) fn parse_detected_media_items(arr: &[Value]) -> Vec<brex_ipc::DetectedMediaItem> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for entry in arr {
+        if out.len() >= 32 {
+            break;
+        }
+        let Some(raw_u) = entry.get("url").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(valid_url) = brex_ipc::PageBridgeMessage::validate_http_url(raw_u) else {
+            continue;
+        };
+        let key = valid_url.to_ascii_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        let kind: String = entry
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("video")
+            .chars()
+            .take(24)
+            .collect();
+        let ext: String = entry
+            .get("ext")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(12)
+            .collect();
+        let title: String = entry
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(140)
+            .collect();
+        let resolution: String = entry
+            .get("resolution")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(32)
+            .collect();
+        out.push(brex_ipc::DetectedMediaItem {
+            url: valid_url,
+            kind,
+            ext,
+            title,
+            resolution,
+        });
+    }
+    out
+}
+
+pub(crate) fn derive_media_filename(url_str: &str, suggested: Option<&str>) -> String {
+    const KNOWN_EXTS: &[&str] = &[
+        "mp4", "webm", "m4v", "mov", "m3u8", "mpd", "mp3", "m4a", "aac", "ogg", "opus", "wav",
+        "flac", "png", "jpg", "jpeg", "webp", "gif", "avif",
+    ];
+    let has_media_ext = |name: &str| -> Option<String> {
+        let (_, ext) = name.rsplit_once('.')?;
+        let low = ext.to_ascii_lowercase();
+        KNOWN_EXTS.contains(&low.as_str()).then_some(low)
+    };
+
+    if let Some(hint) = suggested.map(str::trim).filter(|s| !s.is_empty()) {
+        if has_media_ext(hint).is_some() {
+            return hint.to_string();
+        }
+    }
+    let url_seg_and_ext = url::Url::parse(url_str).ok().and_then(|u| {
+        u.path_segments()
+            .and_then(|segs| segs.filter(|s| !s.is_empty()).next_back())
+            .map(str::to_string)
+    });
+    let url_ext = url_seg_and_ext
+        .as_deref()
+        .and_then(has_media_ext)
+        .unwrap_or_else(|| "mp4".to_string());
+
+    if let Some(seg) = url_seg_and_ext.as_deref() {
+        if has_media_ext(seg).is_some() && seg.len() <= 96 {
+            return seg.to_string();
+        }
+    }
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    if let Some(hint) = suggested.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("{hint}_{stamp}.{url_ext}")
+    } else {
+        format!("media_{stamp}.{url_ext}")
     }
 }

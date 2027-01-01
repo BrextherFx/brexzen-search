@@ -177,6 +177,11 @@ pub enum HostCommand {
     CaptureTabScreenshot {
         tab_id: Uuid,
     },
+    CapturePageScreenshot {
+        tab_id: Uuid,
+        mode: brex_ipc::CaptureMode,
+        clip: Option<brex_ipc::ScreenshotClipRect>,
+    },
     TranslateTab {
         tab_id: Uuid,
         target_lang: String,
@@ -311,6 +316,20 @@ pub struct BrowserState {
     pub remote_debug_active_port: Option<u16>,
     pub remote_debug_engine: String,
     pub current_exe_path: String,
+    pub tab_detected_media: HashMap<Uuid, Vec<brex_ipc::DetectedMediaItem>>,
+    pub active_screenshot_capture: Option<ActiveScreenshotCapture>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveScreenshotCapture {
+    pub id: Uuid,
+    pub mode: String,
+    pub data_url: String,
+    pub file_name: String,
+    pub saved_path: String,
+    pub captured_utc: String,
+    pub tab_title: String,
 }
 
 impl BrowserState {
@@ -328,6 +347,8 @@ impl BrowserState {
         self.suggested_link_rule = None;
         self.last_page_snapshots.clear();
         self.tab_blocked_counts.clear();
+        self.tab_detected_media.clear();
+        self.active_screenshot_capture = None;
         self.consent_queue.clear();
         self.import_preview_cache = None;
         self.revealed_credentials.clear();

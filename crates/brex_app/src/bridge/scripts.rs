@@ -627,15 +627,21 @@ impl AppState {
             }
         }
 
-        // Video Keys & AutoScroll & YouTube Ads
+        let shield_active = g.settings.shield_enabled
+            && !g
+                .settings
+                .shield_disabled_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(&host));
+        // Video Keys & AutoScroll & YouTube Ads & Media Sniffer
         script.push_str(&format!(
-            "if(window.__searchVideoKeys){{window.__searchVideoKeys.enabled={};window.__searchVideoKeys.waitForClick={};window.__searchVideoKeys.doubleEsc={};}}\nif(window.__searchAutoScroll){{window.__searchAutoScroll.middleClickEnabled={};window.__searchAutoScroll.smoothWheel={};}}\nif(window.__searchYoutubeAds){{window.__searchYoutubeAds.enabled={};}}\n",
+            "if(window.__searchVideoKeys){{window.__searchVideoKeys.enabled={};window.__searchVideoKeys.waitForClick={};window.__searchVideoKeys.doubleEsc={};}}\nif(window.__searchAutoScroll){{window.__searchAutoScroll.middleClickEnabled={};window.__searchAutoScroll.smoothWheel={};}}\nif(window.__searchYoutubeAds){{window.__searchYoutubeAds.enabled={};window.__searchYoutubeAds.sweep?.();}}\nif(window.__searchMediaSniffer){{setTimeout(()=>window.__searchMediaSniffer.scan?.(),350);}}\n",
             g.settings.space_and_arrows_control_videos,
             g.settings.videos_wait_for_click,
             g.settings.press_esc_twice_for_full_screen,
             g.settings.middle_click_auto_scroll,
             g.settings.smooth_mouse_wheel,
-            g.settings.shield_enabled
+            shield_active
         ));
 
         // Extensions content scripts

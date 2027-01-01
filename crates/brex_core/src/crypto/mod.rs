@@ -489,7 +489,7 @@ pub fn resolved_default_cloud_endpoint() -> &'static str {
     DEFAULT_CLOUD_SYNC_URL
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("https://sync.brexzen.app")
+        .unwrap_or("https://sync.brexzen.site")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

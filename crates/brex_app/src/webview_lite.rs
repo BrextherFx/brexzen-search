@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use base64::Engine as _;
 use brex_core::models::{
     AppearanceLook, DownloadControlAction, DownloadEntry, DownloadState, PerformanceProfile,
     PermissionChoice, ProxyMode,
@@ -23,6 +24,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions, ICoreWebView2Settings4,
     ICoreWebView2_15, ICoreWebView2_16, ICoreWebView2_19, ICoreWebView2_3, ICoreWebView2_4,
     ICoreWebView2_7, ICoreWebView2_8, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
     COREWEBVIEW2_COLOR, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED,
     COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,
     COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
@@ -361,7 +363,7 @@ impl WebViewHost {
                 return;
             };
             if let Ok(settings) = wv.Settings() {
-                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                let _ = settings.SetAreDefaultContextMenusEnabled(true);
                 let _ = settings.SetIsStatusBarEnabled(false);
                 let _ = settings.SetIsZoomControlEnabled(false);
                 let _ = settings.SetAreDevToolsEnabled(true);
@@ -1453,7 +1455,18 @@ impl WebViewHost {
                 }
             }
             HostCommand::CaptureTabScreenshot { tab_id } => {
-                self.capture_tab_preview(tab_id);
+                if tab_id.is_nil() {
+                    self.capture_tab_preview(tab_id);
+                } else {
+                    self.capture_page_screenshot_lite(
+                        tab_id,
+                        brex_ipc::CaptureMode::Visible,
+                        None,
+                    );
+                }
+            }
+            HostCommand::CapturePageScreenshot { tab_id, mode, clip } => {
+                self.capture_page_screenshot_lite(tab_id, mode, clip);
             }
             HostCommand::TranslateTab { tab_id, target_lang } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
@@ -1788,9 +1801,13 @@ impl WebViewHost {
                                 }
                             } else {
                                 app_nav.reset_blocked_count(tab_id);
-                                if let Some(t) = app_nav.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
-                                    t.is_loading = true;
-                                    t.load_error = None;
+                                {
+                                    let mut g = app_nav.inner.write().unwrap();
+                                    g.tab_detected_media.remove(&tab_id);
+                                    if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                        t.is_loading = true;
+                                        t.load_error = None;
+                                    }
                                 }
                                 let app_wd = Arc::clone(&app_nav);
                                 tokio::spawn(async move {
@@ -1810,9 +1827,13 @@ impl WebViewHost {
                             }
                         } else {
                             app_nav.reset_blocked_count(tab_id);
-                            if let Some(t) = app_nav.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
-                                t.is_loading = true;
-                                t.load_error = None;
+                            {
+                                let mut g = app_nav.inner.write().unwrap();
+                                g.tab_detected_media.remove(&tab_id);
+                                if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                    t.is_loading = true;
+                                    t.load_error = None;
+                                }
                             }
                             let app_wd = Arc::clone(&app_nav);
                             tokio::spawn(async move {
@@ -2865,6 +2886,100 @@ impl WebViewHost {
         }
     }
 
+    fn capture_page_screenshot_lite(
+        &mut self,
+        tab_id: Uuid,
+        mode: brex_ipc::CaptureMode,
+        clip: Option<brex_ipc::ScreenshotClipRect>,
+    ) {
+        let Some(tw) = self.tabs.get(&tab_id) else {
+            self.app.inner.write().unwrap().transient_toast =
+                Some("Active webpage could not be found for capture.".into());
+            self.app.emit(HostCommand::SyncChromeUi);
+            return;
+        };
+
+        if matches!(mode, brex_ipc::CaptureMode::FullPage) {
+            let app_cdp = Arc::clone(&self.app);
+            let wv_fallback = tw.wv.clone();
+            let cdp_params = HSTRING::from(r#"{"format":"png","fromSurface":true,"captureBeyondViewport":true}"#);
+            let ok = unsafe {
+                tw.wv.CallDevToolsProtocolMethod(
+                    w!("Page.captureScreenshot"),
+                    PCWSTR(cdp_params.as_ptr()),
+                    &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |res, out| {
+                        let png_bytes = if res.is_ok() {
+                            serde_json::from_str::<Value>(&out)
+                                .ok()
+                                .and_then(|v| v.get("data").and_then(|d| d.as_str()).map(str::to_string))
+                                .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+                        } else {
+                            None
+                        };
+                        if let Some(bytes) = png_bytes.filter(|b| !b.is_empty()) {
+                            app_cdp.store_captured_screenshot(
+                                tab_id,
+                                brex_ipc::CaptureMode::FullPage,
+                                &bytes,
+                            );
+                        } else {
+                            Self::capture_png_preview_to_store(
+                                &wv_fallback,
+                                Arc::clone(&app_cdp),
+                                tab_id,
+                                brex_ipc::CaptureMode::Visible,
+                                None,
+                            );
+                        }
+                        Ok(())
+                    })),
+                )
+            };
+            if ok.is_ok() {
+                return;
+            }
+        }
+
+        Self::capture_png_preview_to_store(&tw.wv, Arc::clone(&self.app), tab_id, mode, clip);
+    }
+
+    fn capture_png_preview_to_store(
+        wv: &ICoreWebView2,
+        app_clone: Arc<AppState>,
+        tab_id: Uuid,
+        mode: brex_ipc::CaptureMode,
+        clip: Option<brex_ipc::ScreenshotClipRect>,
+    ) {
+        let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
+            return;
+        };
+        let stream_clone = stream.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |res| {
+            let Some(mut png) = (if res.is_ok() {
+                Self::read_istream_bytes(&stream_clone)
+            } else {
+                None
+            }) else {
+                return Ok(());
+            };
+            if let Some(ref c) = clip {
+                let scale = c.scale.clamp(0.5, 4.0);
+                let x = (c.x * scale).round().max(0.0) as u32;
+                let y = (c.y * scale).round().max(0.0) as u32;
+                let w = (c.width * scale).round().max(1.0) as u32;
+                let h = (c.height * scale).round().max(1.0) as u32;
+                if let Ok(cropped) = brex_win::system::crop_png_bytes(&png, x, y, w, h) {
+                    png = cropped;
+                }
+            }
+            app_clone.store_captured_screenshot(tab_id, mode, &png);
+            Ok(())
+        }));
+        unsafe {
+            let _ = wv.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler);
+        }
+    }
+
     fn open_auxiliary_window(&mut self, url: String, title: String, is_float: bool, is_launcher: bool) {
         let Some(host_rc) = self.self_rc.clone() else {
             return;
@@ -3098,6 +3213,8 @@ impl WebViewHost {
             (true, true, false, 0x44) => { app.execute_command("view.dusk"); true } // Ctrl+Shift+D
             (true, true, false, 0x41) => { app.execute_command("view.ask"); true } // Ctrl+Shift+A
             (true, true, false, 0x50) => { app.execute_command("view.float"); true } // Ctrl+Shift+P
+            (true, false, false, 0x50) => { app.execute_command("file.print"); true } // Ctrl+P
+            (true, true, false, 0x58) => { app.execute_command("view.capture"); true } // Ctrl+Shift+X
             (true, false, false, 0x51) => { app.execute_command("app.quit"); true } // Ctrl+Q
             (false, false, false, 0x7A) => { app.execute_command("view.fullScreen"); true } // F11
             (false, false, false, 0x7B) => { app.execute_command("view.inspector"); true } // F12

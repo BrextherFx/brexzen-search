@@ -31,6 +31,38 @@ pub struct PaneLayoutSpec {
     pub active: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptureMode {
+    Visible,
+    FullPage,
+    Area,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotClipRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedMediaItem {
+    pub url: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub ext: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub resolution: String,
+}
+
 /// Non-privileged messages accepted from content helper scripts injected into web pages.
 ///
 /// Privileged browser operations (settings mutation, credential reveals, AI keys, filesystem
@@ -85,6 +117,26 @@ pub enum PageBridgeMessage {
         username: String,
         password: String,
     },
+    ScreenshotRegion {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        #[serde(default = "default_dpr_one")]
+        dpr: f64,
+        #[serde(default)]
+        viewport_width: f64,
+        #[serde(default)]
+        viewport_height: f64,
+    },
+    MediaDetected {
+        #[serde(default)]
+        items: Vec<DetectedMediaItem>,
+    },
+}
+
+fn default_dpr_one() -> f64 {
+    1.0
 }
 
 impl PageBridgeMessage {
@@ -230,6 +282,11 @@ pub enum EngineCommand {
     CaptureTabPreview {
         tab_id: Uuid,
     },
+    CapturePageScreenshot {
+        tab_id: Uuid,
+        mode: CaptureMode,
+        clip: Option<ScreenshotClipRect>,
+    },
     CaptureFullScreenshot {
         tab_id: Uuid,
         dest_path: String,
@@ -351,6 +408,23 @@ pub enum EngineEvent {
     PreviewCaptured {
         tab_id: Uuid,
         data_url: String,
+    },
+    ScreenshotCaptured {
+        tab_id: Uuid,
+        mode: CaptureMode,
+        png_bytes: Vec<u8>,
+    },
+    MediaDownloadRequested {
+        tab_id: Uuid,
+        url: String,
+        suggested_name: String,
+    },
+    ScreenshotToolRequested {
+        tab_id: Uuid,
+    },
+    RendererCrashed {
+        tab_id: Uuid,
+        reason: String,
     },
     BlockedTracker {
         tab_id: Uuid,

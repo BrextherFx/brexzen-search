@@ -15,12 +15,12 @@ android {
         applicationId = "com.brexther.brexsearch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10051
-        versionName = "1.0.51"
+        versionCode = 10052
+        versionName = "1.0.52"
 
         val cloudUrl = (project.findProperty("BREX_CLOUD_SYNC_URL") as? String)
             ?: System.getenv("BREX_CLOUD_SYNC_URL")
-            ?: "https://sync.brexzen.app"
+            ?: "https://sync.brexzen.site"
         buildConfigField("String", "CLOUD_SYNC_URL", "\"${cloudUrl.replace("\"", "")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

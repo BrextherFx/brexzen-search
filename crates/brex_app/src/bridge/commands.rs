@@ -34,6 +34,7 @@ impl AppState {
             }
             "file.newTab" => {
                 if self.inner.read().unwrap().settings.new_tab_opens_omnibox {
+                    self.emit(HostCommand::FocusChrome);
                     self.emit(HostCommand::PushChromeJson(json!({
                         "type": "ui_action",
                         "action": "open_omnibox",
@@ -271,6 +272,13 @@ impl AppState {
                         self.emit(HostCommand::OpenFloatWindow { url, title });
                     }
                 }
+            }
+            "view.capture" => {
+                self.emit(HostCommand::FocusChrome);
+                self.emit(HostCommand::PushChromeJson(json!({
+                    "type": "ui_action",
+                    "action": "open_capture",
+                })));
             }
             "view.dusk" => {
                 let host = {

@@ -16,7 +16,9 @@ fn dpapi_roundtrip_and_scripts_embedded() {
     let plain = p.unprotect(&cipher).unwrap();
     assert_eq!(plain, b"super-secret-token");
 
-    assert_eq!(scripts::all_document_created_scripts().len(), 15);
+    assert_eq!(scripts::all_document_created_scripts().len(), 16);
+    assert!(scripts::MEDIA_SNIFFER_JS.contains("media_detected"));
+    assert!(scripts::SNAP_JS.contains("startAreaCapture"));
     assert!(scripts::DEVTOOLS_SKIN_CSS.contains("::-webkit-scrollbar"));
 }
 
@@ -57,4 +59,24 @@ async fn single_instance_pipe_forwards_args() {
         .await
         .unwrap();
     assert_eq!(*received.lock().unwrap(), vec!["https://rust-lang.org/"]);
+}
+
+#[test]
+fn png_crop_roundtrip_scales_to_requested_region() {
+    use brex_win::system::{crop_png_bytes, decode_png_rgba};
+
+    let mut raw = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut raw, 24, 20);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        let pixels = vec![0x7fu8; 24 * 20 * 4];
+        writer.write_image_data(&pixels).unwrap();
+    }
+
+    let cropped = crop_png_bytes(&raw, 4, 3, 12, 9).expect("crop png");
+    let (w, h, rgba) = decode_png_rgba(&cropped).expect("decode cropped");
+    assert_eq!((w, h), (12, 9));
+    assert_eq!(rgba.len(), 12 * 9 * 4);
 }

@@ -7,6 +7,7 @@ pub const DUSK_JS: &str = include_str!("../scripts/dusk.js");
 pub const FLOAT_JS: &str = include_str!("../scripts/float.js");
 pub const FORMS_JS: &str = include_str!("../scripts/forms.js");
 pub const LINK_HOVER_JS: &str = include_str!("../scripts/link_hover.js");
+pub const MEDIA_SNIFFER_JS: &str = include_str!("../scripts/media_sniffer.js");
 pub const MEET_PIP_JS: &str = include_str!("../scripts/meet_pip.js");
 pub const PAGE_FIND_JS: &str = include_str!("../scripts/page_find.js");
 pub const PAGE_HANDS_JS: &str = include_str!("../scripts/page_hands.js");
@@ -27,6 +28,7 @@ pub fn all_document_created_scripts() -> &'static [&'static str] {
         FLOAT_JS,
         MEET_PIP_JS,
         SNAP_JS,
+        MEDIA_SNIFFER_JS,
         AI_PAGE_JS,
         PAGE_HANDS_JS,
         YOUTUBE_ADS_JS,

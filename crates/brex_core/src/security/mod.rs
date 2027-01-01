@@ -69,6 +69,60 @@ const BLOCKED_DOMAINS: &[&str] = &[
     "triplelift.com",
     "sovrn.com",
     "teads.tv",
+    "ep1.adtrafficquality.google",
+    "ep2.adtrafficquality.google",
+    "fundingchoicesmessages.google.com",
+    "ads.yahoo.com",
+    "ads.linkedin.com",
+    "ads.pinterest.com",
+    "ads-twitter.com",
+    "pixel.facebook.com",
+    "an.facebook.com",
+    "bat.bing.com",
+    "clarity.ms",
+    "hotjar.com",
+    "adsterra.com",
+    "effectivegatecpm.com",
+    "highperformanceformat.com",
+    "exoclick.com",
+    "juicyads.com",
+    "trafficjunky.net",
+    "hilltopads.net",
+    "clickadu.com",
+    "monetag.com",
+    "admaven.com",
+    "onclickalgo.com",
+    "spotxchange.com",
+    "indexexchange.com",
+    "33across.com",
+    "contextweb.com",
+    "exponential.com",
+    "rhythmone.com",
+    "zemanta.com",
+    "mediavine.com",
+    "cafemedia.com",
+    "raptive.com",
+    "ezoic.net",
+    "adthrive.com",
+    "nitropay.com",
+    "buysellads.com",
+    "carbonads.net",
+    "carbonads.com",
+    "2o7.net",
+    "omtrdc.net",
+    "chartbeat.com",
+    "gumgum.com",
+    "kargo.com",
+    "sharethis.com",
+    "addthis.com",
+    "infolinks.com",
+    "media6degrees.com",
+    "rlcdn.com",
+    "liadm.com",
+    "crwdcntrl.net",
+    "blueconic.net",
+    "onesignal.com",
+    "pushengage.com",
 ];
 
 impl ShieldRuleEngine {
@@ -142,8 +196,35 @@ impl ShieldRuleEngine {
             return true;
         }
 
-        Self::is_youtube_host(&req_host)
+        if Self::is_youtube_host(&req_host)
             && Self::is_youtube_ad_telemetry_parts(uri.path(), uri.query())
+        {
+            return true;
+        }
+
+        // Block third-party ad scripts & tracking pixels by well-known URL patterns
+        let is_third_party = document_host
+            .map(|d| !d.is_empty() && !req_host.eq_ignore_ascii_case(d))
+            .unwrap_or(false);
+        if is_third_party {
+            let path = uri.path();
+            if Self::ascii_contains_ignore_case(path, "/pagead/js/adsbygoogle")
+                || Self::ascii_contains_ignore_case(path, "/gpt/pubads_impl")
+                || Self::ascii_contains_ignore_case(path, "/ads/ga-audiences")
+                || Self::ascii_contains_ignore_case(path, "/prebid")
+            {
+                return true;
+            }
+            if req_host.ends_with("googlevideo.com")
+                && uri
+                    .query()
+                    .map(|q| Self::ascii_contains_ignore_case(q, "&oad="))
+                    .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     #[inline]
@@ -195,19 +276,41 @@ impl ShieldRuleEngine {
             "iframe[src*=\"doubleclick.net\"]",
             "iframe[src*=\"googlesyndication\"]",
             "iframe[src*=\"amazon-adsystem\"]",
+            "iframe[src*=\"adnxs.com\"]",
             "ins.adsbygoogle",
             ".adsbygoogle",
             "[data-ad-slot]",
+            "[data-google-query-id]",
+            "[data-testid=\"ad-slot\"]",
             "[aria-label=\"Advertisement\"]",
             ".ad-slot-container",
             ".top-banner-ad-container",
             ".ad-container",
             ".ad-banner",
+            ".ad-wrapper",
             ".sponsored-post",
+            ".sponsored-card",
+            ".outbrain-widget",
+            ".OUTBRAIN",
         ];
 
         let h = host.to_ascii_lowercase();
-        if h.ends_with("reddit.com") {
+        if h.ends_with("youtube.com") || h.ends_with("youtube-nocookie.com") {
+            selectors.extend([
+                "ytd-ad-slot-renderer",
+                "ytd-in-feed-ad-layout-renderer",
+                "ytd-display-ad-renderer",
+                "ytd-promoted-sparkles-web-renderer",
+                "ytd-promoted-sparkles-text-search-renderer",
+                "ytd-companion-slot-renderer",
+                "ytd-banner-promo-renderer",
+                "ytd-statement-banner-renderer",
+                "ytd-video-masthead-ad-v3-renderer",
+                ".ytp-ad-overlay-container",
+                "#masthead-ad",
+                "#player-ads",
+            ]);
+        } else if h.ends_with("reddit.com") {
             selectors.extend([
                 "shreddit-ad-post",
                 "shreddit-comments-page-ad",

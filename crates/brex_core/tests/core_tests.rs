@@ -327,3 +327,46 @@ fn zero_knowledge_cloud_crypto_and_csv_formula_sanitization() {
     let csv = PasswordCsvCodec::export(payload.credentials.as_ref().unwrap());
     assert!(csv.contains("'=cmd|'/C calc'!A0"));
 }
+
+#[test]
+fn adblock_third_party_paths_and_youtube_cosmetic_rules() {
+    use brex_core::security::ShieldRuleEngine;
+
+    // Known ad domains + YouTube ad URL paths blocked
+    assert!(ShieldRuleEngine::should_block_request(
+        "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+        Some("news.example.com"),
+        true,
+        &[],
+    ));
+    assert!(ShieldRuleEngine::should_block_request(
+        "https://www.youtube.com/pagead/js/adsbygoogle.js",
+        Some("www.youtube.com"),
+        true,
+        &[],
+    ));
+    assert!(ShieldRuleEngine::should_block_request(
+        "https://rr1---sn-abcd.googlevideo.com/videoplayback?expire=123&oad=1",
+        Some("www.youtube.com"),
+        true,
+        &[],
+    ));
+    // Normal videoplayback without oad= MUST NOT be blocked
+    assert!(!ShieldRuleEngine::should_block_request(
+        "https://rr1---sn-abcd.googlevideo.com/videoplayback?expire=123&itag=18",
+        Some("www.youtube.com"),
+        true,
+        &[],
+    ));
+    // Clean first-party navigation allowed
+    assert!(!ShieldRuleEngine::should_block_request(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        Some("www.youtube.com"),
+        true,
+        &[],
+    ));
+
+    let yt_css = ShieldRuleEngine::build_cosmetic_hide_css("www.youtube.com");
+    assert!(yt_css.contains("ytd-ad-slot-renderer"));
+    assert!(yt_css.contains("display: none !important"));
+}

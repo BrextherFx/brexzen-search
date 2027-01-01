@@ -1424,4 +1424,62 @@ use super::*;
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn screenshot_clip_and_media_detection_sanitize_inputs() {
+        let (app, dir) = temp_app();
+
+        assert!(super::messages::parse_screenshot_region_clip(&json!({
+            "x": 10.0,
+            "y": 20.0,
+            "width": 2.0,
+            "height": 40.0
+        }))
+        .is_none());
+        assert!(super::messages::parse_screenshot_region_clip(&json!({
+            "x": f64::NAN,
+            "y": 0.0,
+            "width": 100.0,
+            "height": 100.0
+        }))
+        .is_none());
+        let valid_clip = super::messages::parse_screenshot_region_clip(&json!({
+            "x": -5.0,
+            "y": 15.0,
+            "width": 300.0,
+            "height": 180.0,
+            "dpr": 1.5
+        }))
+        .expect("valid clip");
+        assert_eq!(valid_clip.x, 0.0);
+        assert_eq!(valid_clip.width, 300.0);
+        assert_eq!(valid_clip.scale, 1.5);
+
+        let tid = app.open_or_navigate_tab("https://media.example/watch", true, false, false, None);
+        app.handle_page_webview_message(
+            &json!({
+                "type": "media_detected",
+                "items": [
+                    { "url": "javascript:alert(1)", "kind": "video" },
+                    { "url": "https://cdn.media.example/clip.mp4", "kind": "video", "ext": "MP4", "title": "Demo Clip", "resolution": "1920x1080" },
+                    { "url": "https://cdn.media.example/clip.mp4", "kind": "video", "ext": "MP4" },
+                    { "url": "https://cdn.media.example/poster.webp", "kind": "image", "ext": "WEBP" }
+                ]
+            })
+            .to_string(),
+            tid,
+        );
+        let state = app.compute_state_json();
+        let media = state["detectedMedia"].as_array().expect("detectedMedia");
+        assert_eq!(media.len(), 2);
+        assert_eq!(media[0]["url"], "https://cdn.media.example/clip.mp4");
+        assert_eq!(
+            super::messages::derive_media_filename("https://cdn.media.example/clip.mp4?token=1", Some("My Clip v1.0.52")),
+            "clip.mp4"
+        );
+
+        app.close_tab(tid);
+        assert!(!app.inner.read().unwrap().tab_detected_media.contains_key(&tid));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
 

@@ -375,7 +375,7 @@ object CloudSyncEngine {
 
     fun resolveEndpoint(raw: String): String {
         val candidate = raw.trim().ifBlank {
-            BuildConfig.CLOUD_SYNC_URL.ifBlank { "https://sync.brexzen.app" }
+            BuildConfig.CLOUD_SYNC_URL.ifBlank { "https://sync.brexzen.site" }
         }
         return normalizeHttpsEndpoint(candidate)
     }

@@ -188,6 +188,8 @@ impl AppState {
                 is_private: load_private,
                 reload_from_origin: false,
             });
+        } else {
+            self.emit(HostCommand::FocusChrome);
         }
         self.emit_layout_sync();
         self.emit(HostCommand::SyncChromeUi);
@@ -276,6 +278,8 @@ impl AppState {
                 reload_from_origin: false,
             });
             self.emit(HostCommand::RefreshAiPageContext { tab_id });
+        } else {
+            self.emit(HostCommand::FocusChrome);
         }
         for (stid, ssid, spid, su, spriv) in sibling_loads {
             self.emit(HostCommand::EnsureTabLoaded {
@@ -428,6 +432,7 @@ impl AppState {
 
         self.tab_zoom_levels.write().unwrap().remove(&tab_id);
         self.sleeping_since.write().unwrap().remove(&tab_id);
+        self.inner.write().unwrap().tab_detected_media.remove(&tab_id);
         self.emit(HostCommand::CloseTabWebView { tab_id });
         if let Some((tid, sid, pid, u, priv_flag)) = newly_created {
             if Self::is_live_web_url(&u) {
@@ -463,6 +468,7 @@ impl AppState {
 
         let next_load: Option<(Uuid, Uuid, Uuid, String, bool)> = {
             let mut g = self.inner.write().unwrap();
+            g.tab_detected_media.remove(&tab_id);
             if g.media_tab_id == Some(tab_id) {
                 g.media_tab_id = None;
                 g.media_paused = false;

@@ -9,8 +9,22 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>
-            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.51'}
+            What&apos;s New in Brexzen Search {snapshot?.version || '1.0.52'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>CEF Crash Fix, Adblocker, Media Downloader, Screenshot Studio &amp; Search-Bar Copy/Paste (v1.0.52)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Fixed the <code>libcef.dll</code> Alloy <code>0xc0000005</code> crash triggered on sites using Federated Credential
+            Management (FedCM) plus added renderer crash recovery logging; upgraded the Shield Adblocker with third-party ad
+            path filtering, YouTube ad skipping &amp; cosmetic hiding, and Shield modal controls; added a built-in Media
+            Downloader (auto-sniffing page video/audio/images with live streaming transfers &amp; immediate cancel); built
+            Screenshot Studio (<strong>Visible Page</strong>, interactive <strong>Select Area</strong> crosshair, and{' '}
+            <strong>Full Page</strong> PNG capture with annotation ink, cropping, clipboard copy, and Save PNG); fixed{' '}
+            <code>Ctrl+A</code> and right-click Cut/Copy/Paste in the Search Bar and inputs; and wired the production
+            <code>https://sync.brexzen.site</code> AWS + Cloudflare Cloud Sync backend by default.
+          </p>
         </div>
 
         <div className="card-section">

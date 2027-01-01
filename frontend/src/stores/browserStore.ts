@@ -167,6 +167,10 @@ export const useBrowserStore = create<BrowserStore>((set, get) => ({
         });
       } else if (action === 'open_switcher') {
         get().openModal('switcher');
+      } else if (action === 'open_capture') {
+        get().openModal('capture');
+      } else if (action === 'open_media') {
+        get().openModal('media');
       } else if (action === 'close_modals') {
         get().closeAllModals();
       }

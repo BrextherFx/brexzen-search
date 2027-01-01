@@ -1,12 +1,15 @@
+import { useEffect, useState } from 'react';
 import {
   AlignLeft,
   ArrowLeft,
   ArrowRight,
   BookOpen,
   Bookmark,
+  Camera,
   Code2,
   Columns2,
   Copy,
+  Download,
   Layers,
   Lock,
   Minus,
@@ -35,6 +38,18 @@ export function TopBar() {
   const snapshot = useBrowserStore((s) => s.snapshot);
   const openModal = useBrowserStore((s) => s.openModal);
   const modal = useBrowserStore((s) => s.modal);
+  const [addrMenu, setAddrMenu] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!addrMenu) return;
+    const dismiss = () => setAddrMenu(null);
+    window.addEventListener('click', dismiss);
+    window.addEventListener('blur', dismiss);
+    return () => {
+      window.removeEventListener('click', dismiss);
+      window.removeEventListener('blur', dismiss);
+    };
+  }, [addrMenu]);
 
   if (!snapshot) return null;
 
@@ -102,14 +117,14 @@ export function TopBar() {
         onMouseDown={(e) => {
           if (
             e.button === 0 &&
-            (e.target as HTMLElement).closest('button, input, .page-toolbar-pill, .top-tab-pill') == null
+            (e.target as HTMLElement).closest('button, input, .page-toolbar-pill, .top-tab-pill, .addr-ctx-menu') == null
           ) {
             postToHost({ type: 'window_cmd', action: 'drag' });
           }
         }}
         onDoubleClick={(e) => {
           if (
-            (e.target as HTMLElement).closest('button, input, .page-toolbar-pill, .top-tab-pill') == null
+            (e.target as HTMLElement).closest('button, input, .page-toolbar-pill, .top-tab-pill, .addr-ctx-menu') == null
           ) {
             postToHost({ type: 'window_cmd', action: 'maximize' });
           }
@@ -201,13 +216,18 @@ export function TopBar() {
           {showAddr && (
             <div
               className="page-toolbar-pill"
-              title="Open Location (Ctrl+L)"
+              title="Open Location (Ctrl+L · Right-click for Copy/Paste)"
               onClick={() =>
                 openModal('omnibox', {
                   prefill: activeTab?.url || '',
                   newTab: false,
                 })
               }
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setAddrMenu({ x: e.clientX, y: Math.min(48, e.clientY) });
+              }}
             >
               {isSecure ? (
                 <Lock size={12.5} style={{ color: 'var(--success)', flexShrink: 0 }} />
@@ -326,6 +346,30 @@ export function TopBar() {
             onClick={() => openModal('spaces')}
           >
             <Palette size={14} style={{ color: activeSpace?.colourHex }} />
+          </button>
+
+          {activeTab && isLiveWebUrl(activeTab.url) && (
+            <button
+              type="button"
+              className={`icon-btn ${modal === 'media' ? 'is-active' : ''}`}
+              style={{ position: 'relative' }}
+              title="Media Downloader"
+              onClick={() => openModal('media')}
+            >
+              <Download size={14} />
+              {(snapshot.detectedMedia?.length ?? 0) > 0 && (
+                <span className="topbar-mini-badge">{snapshot.detectedMedia!.length}</span>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`icon-btn ${modal === 'capture' ? 'is-active' : ''}`}
+            title="Screenshot Studio (Ctrl+Shift+X)"
+            onClick={() => openModal('capture')}
+          >
+            <Camera size={14} />
           </button>
 
           {activeTab && isLiveWebUrl(activeTab.url) && (
@@ -451,6 +495,59 @@ export function TopBar() {
               {!settings.bookmarksIconsOnly && <span>{b.title}</span>}
             </button>
           ))}
+        </div>
+      )}
+
+      {addrMenu && (
+        <div
+          className="addr-ctx-menu"
+          style={{ left: Math.min(addrMenu.x, window.innerWidth - 190), top: addrMenu.y + 4 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {activeTab?.url && (
+            <>
+              <button
+                type="button"
+                className="addr-ctx-item"
+                onClick={() => {
+                  postToHost({ type: 'copy_address_text', text: activeTab.url, clean: false });
+                  setAddrMenu(null);
+                }}
+              >
+                Copy URL
+              </button>
+              <button
+                type="button"
+                className="addr-ctx-item"
+                onClick={() => {
+                  postToHost({ type: 'copy_address_text', text: activeTab.url, clean: true });
+                  setAddrMenu(null);
+                }}
+              >
+                Copy Clean Link
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="addr-ctx-item"
+            onClick={() => {
+              postToHost({ type: 'paste_and_go' });
+              setAddrMenu(null);
+            }}
+          >
+            Paste & Go
+          </button>
+          <button
+            type="button"
+            className="addr-ctx-item"
+            onClick={() => {
+              openModal('omnibox', { prefill: activeTab?.url || '', newTab: false });
+              setAddrMenu(null);
+            }}
+          >
+            Edit Address (Ctrl+L)
+          </button>
         </div>
       )}
     </>

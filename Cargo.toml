@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.51"
+version = "1.0.52"
 edition = "2021"
 
 [workspace.dependencies]
@@ -25,6 +25,7 @@ chrono = { version = "0.4", features = ["serde"] }
 hmac = "0.12"
 html-escape = "0.2"
 notify = "8"
+png = "0.17"
 rand = "0.8"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "json", "stream", "system-proxy"] }

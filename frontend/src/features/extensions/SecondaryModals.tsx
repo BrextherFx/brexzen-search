@@ -590,38 +590,70 @@ export function LinkRulesModal() {
 
 export function SiteControlModal() {
   const snapshot = useBrowserStore((s) => s.snapshot);
+  const openModal = useBrowserStore((s) => s.openModal);
   const closeAllModals = useBrowserStore((s) => s.closeAllModals);
   if (!snapshot) return null;
 
   const activeTab = snapshot.tabs.find((t) => t.id === snapshot.activeTabId);
   const host = hostOf(activeTab?.url);
+  const shieldGlobal = snapshot.settings.shieldEnabled !== false;
   const shieldPaused = snapshot.settings.shieldDisabledHosts.includes(host);
   const duskPaused = snapshot.settings.duskDisabledHosts.includes(host);
+  const blockedOnTab = activeTab ? snapshot.blockedCounts?.[activeTab.id] ?? 0 : 0;
+  const detectedMediaCount = snapshot.detectedMedia?.length ?? 0;
 
   return (
     <div className="overlay-backdrop" onClick={closeAllModals}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 600 }}>
-            <Shield size={16} strokeWidth={1.6} style={{ color: 'var(--accent)' }} /> Site Controls · {host}
+            <Shield size={16} strokeWidth={1.6} style={{ color: 'var(--accent)' }} /> Shield & Site Controls · {host || 'Page'}
           </span>
-          <button className="icon-btn" onClick={closeAllModals}>
+          <button type="button" className="icon-btn" onClick={closeAllModals}>
             <X size={15} />
           </button>
         </div>
-        <div className="modal-body">
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="shield-summary-row">
+            <div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Ads & trackers blocked on this tab</div>
+              <div style={{ fontSize: 20, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                {blockedOnTab}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>YouTube & cosmetic filter</div>
+              <div style={{ fontSize: 12.5, fontWeight: 500, color: shieldGlobal && !shieldPaused ? 'var(--success)' : 'var(--text-muted)' }}>
+                {shieldGlobal && !shieldPaused ? 'Active' : 'Paused'}
+              </div>
+            </div>
+          </div>
           <div className="setting-row">
-            <span>Brexzen Shield Tracker Blocker</span>
+            <span>Global Ad & Tracker Shield</span>
             <button
-              className={`btn btn-sm ${!shieldPaused ? 'btn-primary' : ''}`}
-              onClick={() => postToHost({ type: 'toggle_shield_host', host })}
+              type="button"
+              className={`btn btn-sm ${shieldGlobal ? 'btn-primary' : ''}`}
+              onClick={() => postToHost({ type: 'update_settings', patch: { shieldEnabled: !shieldGlobal } })}
             >
-              {shieldPaused ? 'Paused on Site' : 'Active'}
+              {shieldGlobal ? 'Enabled' : 'Disabled'}
             </button>
           </div>
+          {host && (
+            <div className="setting-row">
+              <span>Shield on {host}</span>
+              <button
+                type="button"
+                className={`btn btn-sm ${!shieldPaused ? 'btn-primary' : ''}`}
+                onClick={() => postToHost({ type: 'toggle_shield_host', host })}
+              >
+                {shieldPaused ? 'Paused on Site' : 'Active'}
+              </button>
+            </div>
+          )}
           <div className="setting-row">
             <span>Dusk Darkening Override</span>
             <button
+              type="button"
               className={`btn btn-sm ${!duskPaused ? 'btn-primary' : ''}`}
               onClick={() => postToHost({ type: 'toggle_dusk_host', host })}
             >
@@ -630,6 +662,7 @@ export function SiteControlModal() {
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
+              type="button"
               className="btn"
               onClick={() => {
                 postToHost({ type: 'trigger_command', commandId: 'view.reader' });
@@ -639,6 +672,21 @@ export function SiteControlModal() {
               Reader Mode
             </button>
             <button
+              type="button"
+              className="btn"
+              onClick={() => openModal('capture')}
+            >
+              Screenshot Studio
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => openModal('media')}
+            >
+              Media ({detectedMediaCount})
+            </button>
+            <button
+              type="button"
               className="btn"
               onClick={() => {
                 postToHost({ type: 'translate_page' });
@@ -648,15 +696,7 @@ export function SiteControlModal() {
               Translate Page
             </button>
             <button
-              className="btn"
-              onClick={() => {
-                postToHost({ type: 'capture_screenshot' });
-                closeAllModals();
-              }}
-            >
-              Capture Screenshot
-            </button>
-            <button
+              type="button"
               className="btn"
               onClick={() => {
                 postToHost({ type: 'trigger_command', commandId: 'file.exportPDF' });
@@ -666,15 +706,17 @@ export function SiteControlModal() {
               Export PDF
             </button>
             <button
+              type="button"
               className="btn"
               onClick={() => {
                 postToHost({ type: 'toggle_curtain' });
                 closeAllModals();
               }}
             >
-              Hide Distractions (Site Veil)
+              Hide Elements (Site Veil)
             </button>
             <button
+              type="button"
               className="btn"
               onClick={() => {
                 postToHost({ type: 'trigger_command', commandId: 'view.inspector' });

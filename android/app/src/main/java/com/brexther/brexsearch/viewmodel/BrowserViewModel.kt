@@ -1426,7 +1426,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val sess = cloudSession
         val customEp = endpointFallback.trim().trimEnd('/')
         val effectiveEp = sess?.endpoint?.ifBlank { null }
-            ?: customEp.ifBlank { BuildConfig.CLOUD_SYNC_URL.ifBlank { "https://sync.brexzen.app" } }
+            ?: customEp.ifBlank { BuildConfig.CLOUD_SYNC_URL.ifBlank { "https://sync.brexzen.site" } }
         return CloudSyncStatus(
             configured = effectiveEp.isNotBlank(),
             signedIn = !sess?.idToken.isNullOrBlank(),
@@ -1477,7 +1477,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cloudConfirm(endpoint: String, email: String, code: String, password: String) {
-        val ep = endpoint.trim().trimEnd('/')
+        val ep = endpoint.trim().trimEnd('/').ifBlank { _uiState.value.workspace.settings.cloudSyncEndpoint }
         _uiState.update { it.copy(cloudSyncStatus = buildCloudStatus(ep, syncing = true, err = null)) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { CloudSyncEngine.confirmEmail(ep, email, code) }.fold(

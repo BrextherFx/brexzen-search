@@ -17,6 +17,9 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
 
+Conditions:
+  UseDynamoPitr: !Equals [!Ref EnableDynamoPitr, 'true']
+
 Globals:
   Function:
     Runtime: nodejs22.x
@@ -90,7 +93,7 @@ Resources:
         AttributeName: ttlEpoch
         Enabled: true
       PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: !Equals [!Ref EnableDynamoPitr, 'true']
+        PointInTimeRecoveryEnabled: !If [UseDynamoPitr, true, false]
 
   BrexVaultBucket:
     Type: AWS::S3::Bucket
@@ -153,8 +156,8 @@ Resources:
   AuthFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: src/
-      Handler: auth.handler
+      CodeUri: .
+      Handler: src/auth.handler
       Policies:
         - Statement:
             Effect: Allow
@@ -227,8 +230,8 @@ Resources:
   EnvelopeFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: src/
-      Handler: envelope.handler
+      CodeUri: .
+      Handler: src/envelope.handler
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref BrexSyncTable
@@ -267,8 +270,8 @@ Resources:
   VaultFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: src/
-      Handler: vault.handler
+      CodeUri: .
+      Handler: src/vault.handler
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref BrexSyncTable

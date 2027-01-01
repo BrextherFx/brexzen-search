@@ -6,9 +6,11 @@ use std::sync::{
     Arc, Mutex, RwLock,
 };
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use brex_core::models::{DownloadControlAction, DownloadState, PermissionChoice};
 use brex_core::security::{ClickTrackerStripper, ShieldRuleEngine, UrlClassifier};
-use brex_ipc::{EngineEvent, WebPermissionKind};
+use brex_ipc::{CaptureMode, EngineEvent, WebPermissionKind};
 use cef::*;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -80,6 +82,7 @@ pub struct SharedClientState {
     pub role_by_id: Arc<Mutex<HashMap<i32, BrowserRole>>>,
     pub pending_eval: Arc<Mutex<HashMap<(i32, i32), (Uuid, u64)>>>,
     pub pending_capture: Arc<Mutex<HashMap<(i32, i32), Uuid>>>,
+    pub pending_screenshot: Arc<Mutex<HashMap<(i32, i32), (Uuid, CaptureMode)>>>,
     pub doc_urls: Arc<Mutex<HashMap<i32, String>>>,
     pub tracked_urls: Arc<Mutex<HashSet<i32>>>,
     pub download_uuids: Arc<Mutex<HashMap<u32, Uuid>>>,
@@ -622,6 +625,41 @@ wrap_request_handler! {
                 self.state.clone(),
             ))
         }
+
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: i32,
+            error_string: Option<&CefString>,
+        ) {
+            let url = browser
+                .and_then(|b| b.main_frame())
+                .map(|f| CefString::from(&f.url()).to_string())
+                .unwrap_or_default();
+            let err_txt = error_string.map(|s| s.to_string()).unwrap_or_default();
+            let detail = format!("Renderer terminated ({status:?}, code={error_code}) on {url}: {err_txt}");
+            if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                let log_dir = std::path::PathBuf::from(local).join("BrexSearch");
+                let _ = std::fs::create_dir_all(&log_dir);
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let line = format!("[{ts}] {detail}\n");
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(log_dir.join("crash.log"))
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+            }
+            if let BrowserRole::Tab(tab_id) = self.role {
+                self.state.emit(EngineEvent::RendererCrashed {
+                    tab_id,
+                    reason: detail,
+                });
+            }
+        }
     }
 }
 
@@ -820,47 +858,52 @@ wrap_keyboard_handler! {
             let shift = (ev.modifiers & EVENTFLAG_SHIFT) != 0;
             let alt = (ev.modifiers & EVENTFLAG_ALT) != 0;
             let vk = ev.windows_key_code as u32;
-            let hot_shortcut = vk == 0x7A // F11
-                || vk == 0x7B // F12
-                || vk == 0x1B // Esc
-                || (ctrl
-                    && ([
-                        b'L' as u32,
-                        b'T' as u32,
-                        b'N' as u32,
-                        b'W' as u32,
-                        b'K' as u32,
-                        b'F' as u32,
-                        b'R' as u32,
-                        b'S' as u32,
-                        b'M' as u32,
-                        b'D' as u32,
-                        b'A' as u32,
-                        b'P' as u32,
-                        b'Q' as u32,
-                        0xBC, // ,
-                        0x09, // Tab
-                        0x21, // PgUp
-                        0x22, // PgDn
-                    ]
-                    .contains(&vk)
-                        || (0x31..=0x38).contains(&vk)))
-                || (alt && (vk == 0x25 || vk == 0x27));
-            if hot_shortcut {
-                if let Some(is_sc) = is_keyboard_shortcut {
-                    *is_sc = 1;
-                }
-                self.state.emit(EngineEvent::AcceleratorPressed {
-                    vk_code: vk,
-                    ctrl,
-                    shift,
-                    alt,
-                    from_shell: matches!(self.role, BrowserRole::Shell),
-                });
-                return 1;
+
+            // Never intercept standard text-editing shortcuts (Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+Y, Ctrl+Z)
+            if !is_hot_shortcut(ctrl, shift, alt, vk) {
+                return 0;
             }
-            0
+            if let Some(is_sc) = is_keyboard_shortcut {
+                *is_sc = 1;
+            }
+            self.state.emit(EngineEvent::AcceleratorPressed {
+                vk_code: vk,
+                ctrl,
+                shift,
+                alt,
+                from_shell: matches!(self.role, BrowserRole::Shell),
+            });
+            1
         }
+    }
+}
+
+pub fn is_hot_shortcut(ctrl: bool, shift: bool, alt: bool, vk: u32) -> bool {
+    if ctrl && !shift && !alt && matches!(vk, 0x41 | 0x43 | 0x56 | 0x58 | 0x59 | 0x5A) {
+        return false;
+    }
+    matches!(
+        (ctrl, shift, alt, vk),
+        (false, false, false, 0x7A | 0x7B | 0x1B) // F11, F12, Esc
+            | (true, false, false, 0x4C | 0x54 | 0x57 | 0x4B | 0x46 | 0x52 | 0x53 | 0x4D | 0x50 | 0x51 | 0xBC | 0x09 | 0x21 | 0x22 | 0x31..=0x38)
+            | (true, true, false, 0x54 | 0x4E | 0x52 | 0x45 | 0x44 | 0x41 | 0x50 | 0x49 | 0x4A | 0x58)
+            | (true, false, true, 0x53 | 0x4E | 0x52 | 0x25 | 0x27)
+            | (false, false, true, 0x25 | 0x27)
+    )
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::is_hot_shortcut;
+
+    #[test]
+    fn text_editing_keys_are_never_swallowed_by_cef_pre_key() {
+        for vk in [0x41u32, 0x43, 0x56, 0x58, 0x59, 0x5A] {
+            assert!(!is_hot_shortcut(true, false, false, vk), "Ctrl+0x{vk:X} must pass through");
+        }
+        assert!(is_hot_shortcut(true, true, false, 0x58), "Ctrl+Shift+X capture must trigger");
+        assert!(is_hot_shortcut(true, true, false, 0x41), "Ctrl+Shift+A AI panel must trigger");
+        assert!(is_hot_shortcut(true, false, false, 0x4C), "Ctrl+L location bar must trigger");
     }
 }
 
@@ -959,6 +1002,30 @@ wrap_dev_tools_message_observer! {
                 });
                 return;
             }
+            if let Some((tab_id, mode)) = self
+                .state
+                .pending_screenshot
+                .lock()
+                .unwrap()
+                .remove(&(bid, message_id))
+            {
+                if success != 0 {
+                    if let Some(raw) = result {
+                        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) {
+                            if let Some(b64) = v.get("data").and_then(|x| x.as_str()) {
+                                if let Ok(png_bytes) = B64.decode(b64.trim()) {
+                                    self.state.emit(EngineEvent::ScreenshotCaptured {
+                                        tab_id,
+                                        mode,
+                                        png_bytes,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                return;
+            }
             if let Some(tab_id) = self
                 .state
                 .pending_capture
@@ -1001,6 +1068,8 @@ wrap_focus_handler! {
 }
 
 const MENU_ID_INSPECT: i32 = 26500;
+const MENU_ID_DOWNLOAD_MEDIA: i32 = 26501;
+const MENU_ID_CAPTURE_SCREENSHOT: i32 = 26502;
 
 wrap_context_menu_handler! {
     pub struct BrexContextMenuHandler {
@@ -1013,35 +1082,123 @@ wrap_context_menu_handler! {
             &self,
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _params: Option<&mut ContextMenuParams>,
+            params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
-            // Suppress Chromium's built-in Back/Forward/Print/View-Source popup inside UI chrome
-            // while leaving inspected Tab and DevTools Popup context menus intact.
+            let Some(m) = model else { return; };
             if matches!(self.role, BrowserRole::Shell) {
-                if let Some(m) = model {
-                    let _ = m.clear();
+                let is_editable = params.as_ref().map(|p| p.is_editable() != 0).unwrap_or(false);
+                let has_sel = params
+                    .as_ref()
+                    .map(|p| !CefString::from(&p.selection_text()).to_string().is_empty())
+                    .unwrap_or(false);
+                let flags = params
+                    .as_ref()
+                    .map(|p| p.edit_state_flags().as_ref().0)
+                    .unwrap_or(0);
+                let _ = m.clear();
+                if !is_editable && !has_sel {
+                    return;
                 }
+                if is_editable {
+                    let _ = m.add_item(110, Some(&CefString::from("Undo")));
+                    let _ = m.set_enabled(110, if (flags & 1) != 0 { 1 } else { 0 });
+                    let _ = m.add_item(111, Some(&CefString::from("Redo")));
+                    let _ = m.set_enabled(111, if (flags & 2) != 0 { 1 } else { 0 });
+                    let _ = m.add_separator();
+                    let _ = m.add_item(112, Some(&CefString::from("Cut")));
+                    let _ = m.set_enabled(112, if (flags & 4) != 0 { 1 } else { 0 });
+                }
+                let _ = m.add_item(113, Some(&CefString::from("Copy")));
+                let _ = m.set_enabled(113, if has_sel || (flags & 8) != 0 { 1 } else { 0 });
+                if is_editable {
+                    let _ = m.add_item(114, Some(&CefString::from("Paste")));
+                    let _ = m.set_enabled(114, if (flags & 16) != 0 { 1 } else { 0 });
+                    let _ = m.add_item(116, Some(&CefString::from("Delete")));
+                    let _ = m.set_enabled(116, if (flags & 32) != 0 { 1 } else { 0 });
+                }
+                let _ = m.add_separator();
+                let _ = m.add_item(117, Some(&CefString::from("Select All")));
+                let _ = m.set_enabled(117, if (flags & 64) != 0 || is_editable || has_sel { 1 } else { 0 });
                 return;
             }
             if matches!(self.role, BrowserRole::Tab(_)) {
-                if let Some(m) = model {
-                    if m.count() > 0 {
-                        let _ = m.add_separator();
-                    }
-                    let _ = m.add_item(MENU_ID_INSPECT, Some(&CefString::from("Inspect")));
+                let media_url = params
+                    .as_ref()
+                    .map(|p| CefString::from(&p.source_url()).to_string())
+                    .unwrap_or_default();
+                let media_kind = params
+                    .as_ref()
+                    .map(|p| *p.media_type().as_ref())
+                    .unwrap_or(cef::sys::cef_context_menu_media_type_t::CM_MEDIATYPE_NONE);
+                let is_media = matches!(
+                    media_kind,
+                    cef::sys::cef_context_menu_media_type_t::CM_MEDIATYPE_IMAGE
+                        | cef::sys::cef_context_menu_media_type_t::CM_MEDIATYPE_VIDEO
+                        | cef::sys::cef_context_menu_media_type_t::CM_MEDIATYPE_AUDIO
+                ) && (media_url.starts_with("http://") || media_url.starts_with("https://"));
+
+                if m.count() > 0 {
+                    let _ = m.add_separator();
                 }
+                if is_media {
+                    let _ = m.add_item(
+                        MENU_ID_DOWNLOAD_MEDIA,
+                        Some(&CefString::from("Download Media with Brexzen")),
+                    );
+                }
+                let _ = m.add_item(
+                    MENU_ID_CAPTURE_SCREENSHOT,
+                    Some(&CefString::from("Take Screenshot…")),
+                );
+                let _ = m.add_item(MENU_ID_INSPECT, Some(&CefString::from("Inspect")));
             }
         }
 
         fn on_context_menu_command(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             params: Option<&mut ContextMenuParams>,
             command_id: i32,
             _event_flags: EventFlags,
         ) -> i32 {
+            if matches!(self.role, BrowserRole::Shell) {
+                if let Some(f) = frame {
+                    match command_id {
+                        110 => { f.undo(); return 1; }
+                        111 => { f.redo(); return 1; }
+                        112 => { f.cut(); return 1; }
+                        113 => { f.copy(); return 1; }
+                        114 => { f.paste(); return 1; }
+                        116 => { f.del(); return 1; }
+                        117 => { f.select_all(); return 1; }
+                        _ => {}
+                    }
+                }
+                return 0;
+            }
+            if command_id == MENU_ID_DOWNLOAD_MEDIA {
+                if let (BrowserRole::Tab(tab_id), Some(p)) = (self.role, params) {
+                    let src_url = CefString::from(&p.source_url()).to_string();
+                    if src_url.starts_with("http://") || src_url.starts_with("https://") {
+                        self.state.emit(EngineEvent::MediaDownloadRequested {
+                            tab_id,
+                            url: src_url,
+                            suggested_name: String::new(),
+                        });
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+            if command_id == MENU_ID_CAPTURE_SCREENSHOT {
+                if let BrowserRole::Tab(tab_id) = self.role {
+                    self.state.emit(EngineEvent::ScreenshotToolRequested { tab_id });
+                    return 1;
+                }
+                return 0;
+            }
             if command_id == MENU_ID_INSPECT {
                 if let BrowserRole::Tab(tab_id) = self.role {
                     let (inspect_x, inspect_y) = params

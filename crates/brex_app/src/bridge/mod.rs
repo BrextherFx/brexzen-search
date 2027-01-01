@@ -78,6 +78,7 @@ pub struct AppState {
     pub mcp_sse_clients: Mutex<HashMap<String, mpsc::UnboundedSender<String>>>,
     persist_gate: Arc<(Mutex<PersistCoordinator>, Condvar)>,
     commands_cache: Mutex<Option<(HashMap<String, String>, Value)>>,
+    pub media_cancel_flags: Mutex<HashMap<Uuid, Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 impl Drop for AppState {
@@ -228,6 +229,8 @@ impl AppState {
             modal_hides_tabs: false,
             last_page_snapshots: HashMap::new(),
             tab_blocked_counts: HashMap::new(),
+            tab_detected_media: HashMap::new(),
+            active_screenshot_capture: None,
             sync_last_synced: None,
             sync_last_error: None,
             sync_other_devices: Vec::new(),
@@ -283,6 +286,7 @@ impl AppState {
             mcp_sse_clients: Mutex::new(HashMap::new()),
             persist_gate: Arc::clone(&persist_gate),
             commands_cache: Mutex::new(None),
+            media_cancel_flags: Mutex::new(HashMap::new()),
         });
 
         // Probe slower OS/WinRT checks (Windows Hello & installed browsers) off the cold-start critical path.
@@ -608,6 +612,12 @@ impl AppState {
             "hoveredLink": g.hovered_link,
             "transientToast": g.transient_toast,
             "consentQueue": g.consent_queue,
+            "detectedMedia": g
+                .active_tab_id
+                .and_then(|id| g.tab_detected_media.get(&id))
+                .cloned()
+                .unwrap_or_default(),
+            "capturedScreenshot": g.active_screenshot_capture,
             "latestRelease": g.latest_release.as_ref().map(|r| ReleaseDto {
                 version: r.version.clone(),
                 build: r.build.clone(),
